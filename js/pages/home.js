@@ -613,7 +613,7 @@ async function renderOffseason() {
   if (!el) return;
   if (state.phase !== 'offseason') { el.hidden = true; return; }
 
-  const [champ, signups] = await Promise.all([loadChampion(state.seasonId), loadSignups()]);
+  const [champ, signups] = await Promise.all([loadChampion(state.seasonId), loadSignups(), loadPageVisibility().catch(() => null)]);
   const opening = state.ctx?.config?.openingDay || '';
   const days = opening ? daysBetween(todayKey(), opening) : null;
 
@@ -641,6 +641,8 @@ async function renderOffseason() {
 
   const links = [
     ['recap.html', 'book', 'Year in review', 'The season in stories and numbers'],
+    // Wrapped follows the nav's siteConfig/navigation/pages/wrapped switch, so it stays off until that's flipped on.
+    ...(isPageVisible('wrapped') ? [['aces-wrapped.html', 'sparkles', 'Aces Wrapped', 'Your year in story cards']] : []),
     ['champions.html', 'trophy', 'Champions', 'Every title, every season'],
     ['aceys-2026.html', 'star', 'The Aceys', 'This year’s awards'],
     ['league-history.html?tab=awards', 'award', 'Awards', 'All-time honors']
