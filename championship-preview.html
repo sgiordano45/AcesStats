@@ -706,6 +706,129 @@
     opacity: 0.5;
   }
 
+  /* Play-in game + possible title matchups */
+  .playin-card[hidden],
+  .matchup-tabs[hidden] {
+    display: none;
+  }
+
+  .playin-card {
+    background: var(--card-bg);
+    border-radius: 16px;
+    padding: 1.5rem 2rem;
+    margin-bottom: 2rem;
+    box-shadow: var(--shadow-md);
+    border: 1px solid var(--border-color);
+    border-left: 6px solid var(--secondary-color);
+  }
+
+  .playin-label {
+    text-align: center;
+    font-size: 0.8rem;
+    font-weight: 800;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--secondary-color);
+  }
+
+  .playin-teams {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 1.5rem;
+    margin: 0.75rem 0;
+    flex-wrap: wrap;
+  }
+
+  .playin-team {
+    text-align: center;
+    min-width: 120px;
+  }
+
+  .playin-team-name {
+    font-size: 1.5rem;
+    font-weight: 800;
+  }
+
+  .playin-team-name a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  .playin-team-name a:hover {
+    color: var(--primary-color);
+  }
+
+  .playin-team-meta {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-light);
+  }
+
+  .playin-vs {
+    font-weight: 800;
+    color: var(--text-light);
+  }
+
+  .playin-when {
+    text-align: center;
+    font-weight: 600;
+  }
+
+  .playin-note {
+    text-align: center;
+    font-size: 0.9rem;
+    color: var(--text-light);
+    margin-top: 0.35rem;
+  }
+
+  .matchup-tabs {
+    display: flex;
+    justify-content: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.5rem;
+    position: relative;
+    z-index: 1;
+  }
+
+  .matchup-tab {
+    font: inherit;
+    font-weight: 700;
+    font-size: 0.95rem;
+    padding: 0.5rem 1.1rem;
+    border-radius: 999px;
+    border: 2px solid var(--border-color);
+    background: var(--card-bg);
+    color: var(--text-dark);
+    cursor: pointer;
+  }
+
+  .matchup-tab:hover {
+    border-color: var(--accent-color);
+  }
+
+  .matchup-tab.active {
+    background: var(--gold-gradient);
+    border-color: #daa520;
+    color: #3d3200;
+  }
+
+  .matchup-tabs-hint {
+    width: 100%;
+    text-align: center;
+    font-size: 0.8rem;
+    color: var(--text-light);
+  }
+
+  .countdown-caption {
+    margin-top: 1.25rem;
+    font-weight: 700;
+    color: #3d3200;
+    position: relative;
+    z-index: 1;
+  }
+
   /* Responsive */
   @media (max-width: 900px) {
     .page-container {
@@ -827,8 +950,12 @@
     </div>
   </div>
 
+  <!-- Play-in game (shown while one finalist is still to be decided) -->
+  <div class="playin-card" id="playInCard" hidden></div>
+
   <!-- Team Matchup -->
   <div class="matchup-card">
+    <div class="matchup-tabs" id="matchupTabs" role="tablist" hidden></div>
     <div class="matchup-display">
       <div class="matchup-team" id="awayTeamBox">
         <img class="team-logo" id="awayTeamLogo" src="" alt="">
@@ -839,7 +966,7 @@
       
       <div class="matchup-vs">
         <div class="matchup-vs-text">VS</div>
-        <div class="matchup-vs-label">Championship</div>
+        <div class="matchup-vs-label" id="matchupVsLabel">Championship</div>
       </div>
       
       <div class="matchup-team" id="homeTeamBox">
@@ -954,6 +1081,15 @@
   let awayTeam = '';
   let gameDate = '';
   let gameTime = '';
+  let startAt = null;           // title game start, from its game doc
+
+  // When the title game's opponent comes from a play-in still to be played
+  // (fall double elimination: "G19 Winner"), either play-in team could be it.
+  let finalist = '';            // the team already in the final
+  let challengers = [];         // the two play-in teams
+  let challengerSide = '';      // 'home' or 'away' on the title game
+  let playInGame = null;
+  let ifNecessaryGame = null;
 
   // URL params
   const urlParams = new URLSearchParams(window.location.search);
@@ -1040,20 +1176,24 @@
           awayTeam = game.awayTeamName || capitalize(game.awayTeamId);
           gameDate = formatGameDate(game.date);
           gameTime = game.time || paramTime;
+          startAt = gameMillis(game) ? new Date(gameMillis(game)) : null;
+          resolvePlayIn();
         }
       } else {
-        // Try to find the championship game
-        const champGame = seasonGames.find(g => {
-          const round = (g.round || g.playoff_round || '').toLowerCase();
-          const gameType = (g.gameType || g.game_type || '').toLowerCase();
-          return gameType === 'playoff' && round.includes('champ');
-        });
+        // Find the championship game: the first one, not the "if necessary" one
+        const champGames = seasonGames
+          .filter(g => isPlayoffGame(g) && roundOf(g).includes('champ'))
+          .sort((a, b) => gameMillis(a) - gameMillis(b));
+        const champGame = champGames.find(g => !isIfNecessary(g)) || champGames[0];
+        ifNecessaryGame = champGames.find(g => g !== champGame && isIfNecessary(g)) || null;
         
         if (champGame) {
           homeTeam = champGame.homeTeamName || capitalize(champGame.homeTeamId);
           awayTeam = champGame.awayTeamName || capitalize(champGame.awayTeamId);
           gameDate = formatGameDate(champGame.date);
           gameTime = champGame.time || paramTime;
+          startAt = gameMillis(champGame) ? new Date(gameMillis(champGame)) : null;
+          resolvePlayIn();
         }
       }
 
@@ -1066,14 +1206,18 @@
 
       // Render everything
       renderHero();
-      renderMatchup();
+      renderPlayIn();
       renderCountdown();
-      renderH2H();
-      renderJourneys();
-      renderTopHitters();
-      renderBattingComparison();
-      renderPitchingComparison();
-      renderHistory();
+      renderMatchupSections();
+
+      // Possible title matchups: switching one redraws every section below
+      document.getElementById('matchupTabs').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-challenger]');
+        if (!btn || teamsMatch(btn.dataset.challenger, currentChallenger())) return;
+        setChallenger(btn.dataset.challenger);
+        renderTabs();
+        renderMatchupSections();
+      });
 
     } catch (error) {
       console.error('❌ Error initializing:', error);
@@ -1081,6 +1225,166 @@
     } finally {
       document.getElementById('loadingOverlay').classList.add('hidden');
     }
+  }
+
+  function renderMatchupSections() {
+    renderMatchup();
+    renderH2H();
+    renderJourneys();
+    renderTopHitters();
+    renderBattingComparison();
+    renderPitchingComparison();
+    renderHistory();
+  }
+
+  function esc(str) {
+    return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function roundOf(g) {
+    return String(g.round || g.playoff_round || '').toLowerCase();
+  }
+
+  function isPlayoffGame(g) {
+    return String(g.gameType || g.game_type || '').toLowerCase() === 'playoff';
+  }
+
+  function isIfNecessary(g) {
+    return !!g.ifNecessary || roundOf(g).includes('if necessary');
+  }
+
+  function gameMillis(g) {
+    const d = g?.date;
+    if (!d) return 0;
+    if (d.seconds) return d.seconds * 1000;
+    if (d.toDate) return d.toDate().getTime();
+    const t = new Date(d).getTime();
+    return Number.isNaN(t) ? 0 : t;
+  }
+
+  // Bracket placeholders written on game docs before a team is known
+  function isPlaceholder(name) {
+    return !name || /winner|loser|^tbd$|^seed \d+$/i.test(String(name).trim());
+  }
+
+  // "G19 Winner" -> the game doc for G19 (playoff_g19)
+  function feederGame(name) {
+    const m = String(name || '').trim().match(/^G(\d+) Winner$/i);
+    if (!m) return null;
+    const id = `g${m[1]}`;
+    return seasonGames.find(g => g.id === `playoff_${id}` || String(g.seriesId || '').toLowerCase() === id) || null;
+  }
+
+  /**
+   * If one side of the title game is still "G## Winner" and that game has both
+   * teams set, the final could be against either of them. Once that game has
+   * a winner, use it even if the title game doc hasn't picked it up yet.
+   */
+  function resolvePlayIn() {
+    const homeFeeder = feederGame(homeTeam);
+    const awayFeeder = feederGame(awayTeam);
+    if (!homeFeeder === !awayFeeder) return;   // both known, or both still open
+    const feeder = homeFeeder || awayFeeder;
+    const side = homeFeeder ? 'home' : 'away';
+    const teams = [getTeamName(feeder, 'home'), getTeamName(feeder, 'away')];
+    if (teams.some(isPlaceholder)) return;
+
+    const decided = feeder.winner ? teams.find(t => teamsMatch(feeder.winner, t)) : null;
+    if (decided) {
+      if (side === 'home') homeTeam = decided; else awayTeam = decided;
+      return;
+    }
+
+    const seeds = calculateSeeds();
+    const seedOf = t => seeds[normalizeTeamName(t)] || 99;
+    playInGame = feeder;
+    challengerSide = side;
+    finalist = side === 'home' ? awayTeam : homeTeam;
+    challengers = teams.sort((a, b) => seedOf(a) - seedOf(b));
+    setChallenger(challengers[0]);
+    console.log(`🎟️ Play-in: ${challengers.join(' vs ')} for a shot at ${finalist}`);
+  }
+
+  function setChallenger(name) {
+    if (challengerSide === 'home') homeTeam = name; else awayTeam = name;
+  }
+
+  function currentChallenger() {
+    return challengerSide === 'home' ? homeTeam : awayTeam;
+  }
+
+  function renderPlayIn() {
+    const card = document.getElementById('playInCard');
+    if (!playInGame) {
+      card.hidden = true;
+      renderTabs();
+      return;
+    }
+
+    const seeds = calculateSeeds();
+    const teamBox = (name) => {
+      const r = calculateTeamRecord(name);
+      const seed = seeds[normalizeTeamName(name)];
+      return `
+        <div class="playin-team">
+          <div class="playin-team-name"><a href="team.html?team=${encodeURIComponent(name)}">${esc(formatTeamName(name))}</a></div>
+          <div class="playin-team-meta">${r.wins}-${r.losses}${seed ? ` · #${seed} seed` : ''}</div>
+        </div>`;
+    };
+
+    // Season series between the two play-in teams
+    const [a, b] = challengers;
+    let aWins = 0, bWins = 0;
+    seasonGames.forEach(g => {
+      const home = getTeamName(g, 'home');
+      const away = getTeamName(g, 'away');
+      const meet = (teamsMatch(home, a) && teamsMatch(away, b)) || (teamsMatch(home, b) && teamsMatch(away, a));
+      if (!meet || !g.winner) return;
+      if (teamsMatch(g.winner, a)) aWins++;
+      else if (teamsMatch(g.winner, b)) bWins++;
+    });
+    const series = aWins + bWins === 0 ? 'First meeting this season'
+      : aWins === bWins ? `Season series tied ${aWins}-${bWins}`
+      : `${formatTeamName(aWins > bWins ? a : b)} leads the season series ${Math.max(aWins, bWins)}-${Math.min(aWins, bWins)}`;
+
+    const when = [formatGameDate(playInGame.date), playInGame.time].filter(Boolean).join(' · ');
+    const name = formatTeamName(finalist);
+    let note = `The winner plays ${esc(name)} for the title right after (${ifNecessaryGame ? '1–2 games' : 'one game'}).`;
+    if (ifNecessaryGame && roundOf(playInGame).includes('loser')) {
+      note += ` ${esc(name)} needs one win; the play-in winner has to win twice.`;
+    }
+
+    card.hidden = false;
+    card.innerHTML = `
+      <div class="playin-label">🎟️ Play-In Game</div>
+      <div class="playin-teams">
+        ${teamBox(a)}
+        <div class="playin-vs">VS</div>
+        ${teamBox(b)}
+      </div>
+      <div class="playin-when">${esc(when)}</div>
+      <div class="playin-note">${esc(series)}</div>
+      <div class="playin-note">${note}</div>
+    `;
+    renderTabs();
+  }
+
+  function renderTabs() {
+    const tabs = document.getElementById('matchupTabs');
+    const label = document.getElementById('matchupVsLabel');
+    if (!playInGame) {
+      tabs.hidden = true;
+      label.textContent = 'Championship';
+      return;
+    }
+    const current = currentChallenger();
+    const name = esc(formatTeamName(finalist));
+    tabs.hidden = false;
+    label.textContent = 'Possible Final';
+    tabs.innerHTML = challengers.map(c => {
+      const active = teamsMatch(c, current);
+      return `<button type="button" class="matchup-tab${active ? ' active' : ''}" role="tab" aria-selected="${active}" data-challenger="${esc(c)}">${name} vs ${esc(formatTeamName(c))}</button>`;
+    }).join('') + `<div class="matchup-tabs-hint">Both possible title matchups. Every section below follows the one picked.</div>`;
   }
 
   function capitalize(str) {
@@ -1136,6 +1440,7 @@
   function teamsMatch(name1, name2) {
     const n1 = normalizeTeamName(name1);
     const n2 = normalizeTeamName(name2);
+    if (!n1 || !n2) return false;   // an empty winner isn't every team
     return n1 === n2 || n1.includes(n2) || n2.includes(n1);
   }
 
@@ -1145,20 +1450,24 @@
 
   function renderHero() {
     document.getElementById('heroTitle').textContent = 'Championship Preview';
-    document.getElementById('heroSubtitle').textContent = formatSeasonName(currentSeason.id);
+    document.getElementById('heroSubtitle').textContent = playInGame
+      ? `${formatSeasonName(currentSeason.id)} · ${formatTeamName(finalist)} awaits the play-in winner`
+      : formatSeasonName(currentSeason.id);
     
     document.getElementById('gameDate').innerHTML = `📅 ${gameDate}`;
-    document.getElementById('gameTime').innerHTML = `⏰ ${gameTime}`;
+    document.getElementById('gameTime').innerHTML = playInGame ? `⏰ ${gameTime} (title game)` : `⏰ ${gameTime}`;
     document.getElementById('gameLocation').innerHTML = `📍 Mountainside`;
   }
 
   function renderCountdown() {
     const container = document.getElementById('countdownContainer');
     
-    // Try to parse the game date/time
-    let gameDateTime = null;
+    // Count down to the play-in when there is one, else the title game.
+    // Use the game doc's timestamp; parse the date/time text only as a fallback.
+    let gameDateTime = playInGame && gameMillis(playInGame) ? new Date(gameMillis(playInGame)) : startAt;
+    const caption = playInGame ? '<div class="countdown-caption">Until the play-in</div>' : '';
     
-    if (gameDate && gameDate !== 'TBD') {
+    if (!gameDateTime && gameDate && gameDate !== 'TBD') {
       try {
         // Parse date and time together
         const dateStr = gameDate.replace(/,/g, '');
@@ -1203,7 +1512,7 @@
       const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
       const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
-      container.innerHTML = `
+      container.innerHTML = `${caption}
         <div class="countdown-container">
           <div class="countdown-item">
             <div class="countdown-value">${days}</div>
@@ -1291,7 +1600,7 @@
       const isAway = teamsMatch(away, teamName);
       
       if (!isHome && !isAway) return;
-      if (game.homeScore === undefined || game.awayScore === undefined) return;
+      if (game.homeScore == null || game.awayScore == null || !winner) return;   // not played yet
 
       if (winner.toLowerCase() === 'tie') {
         ties++;
@@ -1548,7 +1857,11 @@
         const home = getTeamName(g, 'home');
         const away = getTeamName(g, 'away');
         const isHome = teamsMatch(home, teamName);
-        const opponent = isHome ? away : home;
+        let opponent = isHome ? away : home;
+        // Title game vs "G19 Winner": show the play-in team picked above
+        if (playInGame && isPlaceholder(opponent) && teamsMatch(teamName, finalist)) {
+          opponent = currentChallenger();
+        }
         const teamScore = isHome ? g.homeScore : g.awayScore;
         const oppScore = isHome ? g.awayScore : g.homeScore;
         const gameType = (g.gameType || g.game_type || '').toLowerCase();
@@ -1585,11 +1898,12 @@
           round,
           isPlayoff,
           isChampionship,
+          isIfNecessary: isIfNecessary(g),
           date: dateObj
         };
       })
-      // Only include played games OR championship games (even if pending)
-      .filter(g => !g.isPending || g.isChampionship)
+      // Played games, plus upcoming playoff games (the play-in and the title game)
+      .filter(g => !g.isPending || (g.isPlayoff && !g.isIfNecessary))
       .sort((a, b) => {
         // Championship always last
         if (a.isChampionship && !b.isChampionship) return 1;
