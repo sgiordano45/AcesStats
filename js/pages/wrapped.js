@@ -82,6 +82,13 @@ function record(r) {
   return `${r.w}-${r.l}${r.t ? `-${r.t}` : ''}`;
 }
 
+/** Special-badge art: specialBadges store iconPath without the .png. */
+function specialArt(iconPath, size = 44) {
+  if (!iconPath) return '\u2728';
+  const src = /\.(png|jpe?g|webp|svg)$/i.test(iconPath) ? iconPath : `${iconPath}.png`;
+  return `<img src="${esc(src)}" alt="" width="${size}" height="${size}" onerror="this.replaceWith('\u2728')">`;
+}
+
 function tile(value, label, sub = '') {
   return `<div class="wr-tile"><span class="wr-tile-v">${value}</span><span class="wr-tile-l">${esc(label)}</span>${sub ? `<span class="wr-tile-s">${sub}</span>` : ''}</div>`;
 }
@@ -339,13 +346,27 @@ function playerCards(p, league) {
     { kicker: 'On the mound', big: formatIP(pi.ip), bigLabel: 'innings pitched', rows: [['ERA', pi.era !== null ? pi.era.toFixed(2) : '-'], ['Scoreless outings', String(pi.scoreless)], ...(pi.best ? [['Best outing', `${formatIP(pi.best.ip)} IP, ${pi.best.ra} R`]] : [])] });
   }
 
+  // 12a. Legendary moments (special badges, one card each)
+  (p.badges?.list || []).filter((b) => b.special).slice(0, 3).forEach((b, i) => {
+    const when = b.gameDate ? day(String(b.gameDate).slice(0, 10)) : '';
+    add(`special-${i}`, `
+      <p class="wr-kicker">Legendary moment</p>
+      <div class="wr-special-art">${specialArt(b.iconPath, 120)}</div>
+      <h2 class="wr-mega is-md">${esc(b.name)}</h2>
+      ${b.desc ? `<p class="wr-lead">${esc(b.desc)}</p>` : ''}
+      ${b.gameLabel || when ? `<p class="wr-note">${esc([b.gameLabel, when].filter(Boolean).join(' \u00b7 '))}</p>` : ''}
+      <p class="wr-fine">A one-of-a-kind badge, awarded by the league for a moment nobody will forget.</p>`,
+    { kicker: 'Legendary moment', big: '\u2728', title: b.name, bigLabel: b.desc, note: [b.gameLabel, when].filter(Boolean).join(' \u00b7 ') });
+    cards[cards.length - 1].gold = true;
+  });
+
   // 12. Badges
   const bd = p.badges;
   if (bd?.total) {
     const rare = bd.list.filter((b) => !b.special).slice(0, 3);
     const specials = bd.list.filter((b) => b.special);
     const badgeRow = (b) => `<li class="wr-badge">
-      <span class="wr-badge-ic">${b.id && b.id !== 'special' ? getBadgeIconHtml(b.id, b.tier, 44) : b.iconPath ? `<img src="${esc(b.iconPath)}" alt="" width="44" height="44">` : esc(b.icon || '✨')}</span>
+      <span class="wr-badge-ic">${b.id && b.id !== 'special' ? getBadgeIconHtml(b.id, b.tier, 44) : specialArt(b.iconPath)}</span>
       <span class="wr-badge-tx"><strong>${esc(b.name)}</strong>${b.tier ? ` <span class="wr-tier is-${esc(b.tier)}">${esc(b.tier)}</span>` : ''}<small>${esc(b.desc || '')}</small></span>
       ${b.special ? '<span class="wr-badge-pct">Legendary</span>' : `<span class="wr-badge-pct">${b.pct < 0.01 ? '<1' : Math.round(b.pct * 100)}%<small>of players</small></span>`}
     </li>`;
@@ -355,7 +376,7 @@ function playerCards(p, league) {
       <p class="wr-label">badges earned${rankText(p.ranks?.badges) ? `, ${rankText(p.ranks.badges)}` : ''}</p>
       <div class="wr-tiers">${bd.gold ? `<span class="wr-tier is-gold">${bd.gold} gold</span>` : ''}${bd.silver ? `<span class="wr-tier is-silver">${bd.silver} silver</span>` : ''}${bd.bronze ? `<span class="wr-tier is-bronze">${bd.bronze} bronze</span>` : ''}${bd.hidden ? `<span class="wr-tier is-hidden">${bd.hidden} hidden</span>` : ''}</div>
       ${rare.length ? `<p class="wr-kicker is-sm">Your rarest</p><ul class="wr-badges">${rare.map(badgeRow).join('')}</ul>` : ''}
-      ${specials.length ? `<ul class="wr-badges">${specials.slice(0, 2).map(badgeRow).join('')}</ul>` : ''}
+      ${specials.length ? `<p class="wr-note">\u2728 Plus ${plural(specials.length, 'legendary moment')}.</p>` : ''}
       ${bd.first ? `<p class="wr-note">First of the year: ${esc(bd.first.name)}${bd.first.earnedAt ? ` on ${esc(new Date(bd.first.earnedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }))}` : ''}.</p>` : ''}`,
     { kicker: 'Your badge haul', big: String(bd.total), bigLabel: 'badges earned', rows: rare.map((b) => [b.name + (b.tier ? ` (${b.tier})` : ''), `${b.pct < 0.01 ? '<1' : Math.round(b.pct * 100)}% of players`]) });
   }
@@ -498,6 +519,55 @@ function teamCards(tm, league) {
     <p class="wr-note">${T.rs} runs scored, ${T.ra} allowed.</p>`,
   { kicker: 'The record', big: `${T.w}-${T.l}${T.t ? `-${T.t}` : ''}`, bigLabel: 'playoffs included', rows: [...order.map((s) => [SEASON[s], record(ss[s])]), ['Run differential', `${rd > 0 ? '+' : ''}${rd}`]] });
 
+  // Summer -> Fall
+  if (ss.summer && ss.fall) {
+    const a = ss.summer; const b = ss.fall;
+    const rk = (x, k) => (x.lgRank?.[k] ? ` <small>${ordinal(x.lgRank[k].rank)}</small>` : '');
+    const ch = (from, to, f = (v) => v, lowerBetter = false) => {
+      if (from === null || from === undefined || to === null || to === undefined) return '';
+      const d = to - from;
+      const good = lowerBetter ? d < 0 : d > 0;
+      return d === 0 ? '<span>=</span>' : `<span class="${good ? 'is-up' : 'is-down'}">${d > 0 ? '+' : '-'}${f(Math.abs(d))}</span>`;
+    };
+    const po = (x) => (x.champion ? 'Champions' : x.final ? 'Finalist' : x.pw + x.pl ? `${x.pw}-${x.pl}` : '-');
+    const rows = [
+      ['Record', record(a), record(b), ''],
+      ['Win %', `${avg(a.winPct)}${rk(a, 'winPct')}`, `${avg(b.winPct)}${rk(b, 'winPct')}`, ch(a.winPct, b.winPct, avg)],
+      ['Runs / game', `${(a.rsPg ?? 0).toFixed(1)}${rk(a, 'rsPg')}`, `${(b.rsPg ?? 0).toFixed(1)}${rk(b, 'rsPg')}`, ch(a.rsPg, b.rsPg, (v) => v.toFixed(1))],
+      ['Allowed / game', `${(a.raPg ?? 0).toFixed(1)}${rk(a, 'raPg')}`, `${(b.raPg ?? 0).toFixed(1)}${rk(b, 'raPg')}`, ch(a.raPg, b.raPg, (v) => v.toFixed(1), true)],
+      ...(a.bat?.ab && b.bat?.ab ? [
+        ['Team AVG', `${avg(a.bat.avg)}${rk(a, 'avg')}`, `${avg(b.bat.avg)}${rk(b, 'avg')}`, ch(a.bat.avg, b.bat.avg, avg)],
+        ['Team OBP', avg(a.bat.obp), avg(b.bat.obp), ch(a.bat.obp, b.bat.obp, avg)]
+      ] : []),
+      ['Badges', a.badges || 0, b.badges || 0, ''],
+      ['Playoffs', po(a), po(b), '']
+    ];
+    const better = (b.winPct ?? 0) - (a.winPct ?? 0);
+    const head = b.champion && !a.champion ? 'Saved the best for last.' : a.champion && !b.champion ? 'Summer was the peak.'
+      : better > 0.05 ? 'Better in the Fall.' : better < -0.05 ? 'Summer was the peak.' : 'Same team, both seasons.';
+    add('compare', `
+      <p class="wr-kicker">Summer \u2192 Fall</p>
+      <h2 class="wr-title">${head}</h2>
+      <table class="wr-table is-cmp"><thead><tr><th></th><th>Summer</th><th>Fall</th><th></th></tr></thead><tbody>
+        ${rows.map(([l, x, y, d]) => `<tr><th scope="row">${l}</th><td>${x}</td><td><strong>${y}</strong></td><td>${d}</td></tr>`).join('')}
+      </tbody></table>
+      <p class="wr-fine">Small numbers are league ranks that season.</p>`,
+    { kicker: 'Summer \u2192 Fall', title: head, rows: [['Record', `${record(a)} \u2192 ${record(b)}`], ['Runs / game', `${(a.rsPg ?? 0).toFixed(1)} \u2192 ${(b.rsPg ?? 0).toFixed(1)}`], ['Allowed / game', `${(a.raPg ?? 0).toFixed(1)} \u2192 ${(b.raPg ?? 0).toFixed(1)}`], ...(a.bat?.ab && b.bat?.ab ? [['Team AVG', `${avg(a.bat.avg)} \u2192 ${avg(b.bat.avg)}`]] : []), ['Playoffs', `${po(a)} \u2192 ${po(b)}`]] });
+
+    const cmp = tm.compare;
+    if (cmp && (cmp.returning || cmp.newcomers)) {
+      const names = (list, n = 8) => list.slice(0, n).map(link).join(', ') + (list.length > n ? ` and ${list.length - n} more` : '');
+      add('turnover', `
+        <p class="wr-kicker">The roster, Summer \u2192 Fall</p>
+        <div class="wr-tiles">${tile(cmp.returning, 'Came back')}${tile(cmp.newcomers, 'New faces')}${tile(cmp.departed, 'Summer only')}</div>
+        ${cmp.improver ? `<p class="wr-kicker is-sm">Most improved</p>
+          <h2 class="wr-title">${link(cmp.improver)}</h2>
+          <p class="wr-label">${avg(cmp.improver.from)} in the Summer \u2192 <strong class="wr-accent">${avg(cmp.improver.to)}</strong> in the Fall</p>` : ''}
+        ${cmp.newNames?.length ? `<p class="wr-note">New for the Fall: ${names(cmp.newNames)}</p>` : ''}`,
+      { kicker: 'The roster, Summer \u2192 Fall', rows: [['Came back', String(cmp.returning)], ['New faces', String(cmp.newcomers)], ...(cmp.improver ? [['Most improved', `${cmp.improver.name}, ${avg(cmp.improver.from)} \u2192 ${avg(cmp.improver.to)}`]] : [])] });
+    }
+  }
+
   // Titles / finals
   const finals = order.filter((s) => ss[s].champion || ss[s].final);
   if (finals.length) {
@@ -538,6 +608,21 @@ function teamCards(tm, league) {
       <p class="wr-note">${plural(ss[s].players, 'player')}${ss[s].subs ? ` and ${plural(ss[s].subs, 'sub')}` : ''} suited up.</p>`,
     { kicker: `${SEASON[s]} team leaders`, rows: rows.map(([l, x, v]) => [l, `${x.name}  ·  ${v}`]) });
   });
+
+  // Legendary moments (special badges)
+  const tSpecials = order.flatMap((s) => (ss[s].specials || []).map((x) => ({ ...x, season: s })));
+  if (tSpecials.length) {
+    add('specials', `
+      <p class="wr-kicker">Legendary moment${tSpecials.length > 1 ? 's' : ''}</p>
+      <ul class="wr-badges">${tSpecials.map((x) => `<li class="wr-badge">
+        <span class="wr-badge-ic">${specialArt(x.iconPath)}</span>
+        <span class="wr-badge-tx"><strong>${esc(x.name)}</strong> \u00b7 ${link({ id: x.id, name: x.player || x.name })}<small>${esc(x.desc || '')}${x.gameLabel ? ` (${esc(x.gameLabel)})` : ''}</small></span>
+        <span class="wr-badge-pct">${SEASON[x.season]}</span>
+      </li>`).join('')}</ul>
+      <p class="wr-note">One-of-a-kind badges, awarded by the league.</p>`,
+    { kicker: 'Legendary moments', rows: tSpecials.map((x) => [x.player || '', x.name]) });
+    cards[cards.length - 1].gold = true;
+  }
 
   // Badges
   if (T.badges) {

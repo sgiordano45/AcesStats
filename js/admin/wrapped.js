@@ -317,7 +317,8 @@ async function build(year, col) {
     }
     specials.filter((s) => toStatId(s.playerId) === row.id).forEach((s) => list.push({
       id: 'special', tier: null, name: s.name || 'Special badge', icon: '✨', iconPath: s.iconPath || '', desc: s.description || '',
-      hidden: false, cat: 'special', sid: parseStatSeasonId(s.seasonId).id, special: true, gameLabel: s.gameLabel || ''
+      hidden: false, cat: 'special', sid: parseStatSeasonId(s.seasonId).id, special: true, gameLabel: s.gameLabel || '',
+      gameDate: s.gameDate || null, team: s.teamId || ''
     }));
     list.forEach((b) => {
       if (b.special) return;
@@ -463,6 +464,8 @@ async function build(year, col) {
         return list[0] ? { id: list[0].id, name: list[0].name, value: val(list[0]) } : null;
       };
       const anyPow = regulars.some((m) => m.xbh !== null);
+      const teamLine = sumLine(rows.flatMap((_, i) => lines[i].bat.filter((x) => x.sid === sid && lc(x.team) === key)));
+      const memberIds = new Set(members.map((m) => m.id));
       const cg = championshipGame(norm[sid], champions[sid]?.champion);
       const inFinal = cg && (lc(cg.home) === key || lc(cg.away) === key);
       tSeasons[season] = {
@@ -488,14 +491,42 @@ async function build(year, col) {
         hits: members.reduce((s, m) => s + m.h, 0),
         xbh: anyPow ? members.reduce((s, m) => s + (m.xbh || 0), 0) : null,
         hr: anyPow ? members.reduce((s, m) => s + (m.hr || 0), 0) : null,
-        roster: regulars.sort((a, b) => b.g - a.g || a.name.localeCompare(b.name)).map((m) => ({ id: m.id, name: m.name, g: m.g, h: m.h, r: m.r, avg: m.avg, xbh: m.xbh, ip: m.ip }))
+        roster: regulars.sort((a, b) => b.g - a.g || a.name.localeCompare(b.name)).map((m) => ({ id: m.id, name: m.name, g: m.g, h: m.h, r: m.r, bb: m.bb, ab: m.ab, pa: m.pa, avg: m.avg, xbh: m.xbh, ip: m.ip })),
+        bat: { ab: teamLine.ab, h: teamLine.h, r: teamLine.r, bb: teamLine.bb, avg: teamLine.avg, obp: teamLine.obp },
+        winPct: rec.w + rec.l ? r3(rec.w / (rec.w + rec.l)) : null,
+        rsPg: rec.games ? r2(rec.rs / rec.games) : null,
+        raPg: rec.games ? r2(rec.ra / rec.games) : null,
+        specials: specials.filter((x) => parseStatSeasonId(x.seasonId).id === sid && memberIds.has(toStatId(x.playerId))).map((x) => ({
+          id: toStatId(x.playerId), player: x.playerName || '', name: x.name || 'Special badge', desc: x.description || '',
+          iconPath: x.iconPath || '', gameLabel: x.gameLabel || '', gameDate: x.gameDate || null
+        }))
       };
     }
     if (!Object.keys(tSeasons).length) return null;
     const all = Object.values(tSeasons);
+    // Summer -> Fall: who came back, who was new, who improved most
+    let compare = null;
+    if (tSeasons.summer && tSeasons.fall) {
+      const su = new Map(tSeasons.summer.roster.map((m) => [m.id, m]));
+      const fa = tSeasons.fall.roster;
+      const back = fa.filter((m) => su.has(m.id));
+      const jumps = back
+        .filter((m) => m.ab >= 10 && su.get(m.id).ab >= 10)
+        .map((m) => ({ id: m.id, name: m.name, from: su.get(m.id).avg, to: m.avg, delta: r3(m.avg - su.get(m.id).avg) }))
+        .sort((a, b) => b.delta - a.delta);
+      compare = {
+        returning: back.length,
+        newcomers: fa.length - back.length,
+        departed: tSeasons.summer.roster.length - back.length,
+        returningNames: back.map((m) => ({ id: m.id, name: m.name })),
+        newNames: fa.filter((m) => !su.has(m.id)).map((m) => ({ id: m.id, name: m.name })),
+        improver: jumps[0] && jumps[0].delta > 0 ? jumps[0] : null
+      };
+    }
     return {
       v: 1, year, key, name,
       seasons: tSeasons,
+      compare,
       totals: {
         w: all.reduce((s, x) => s + x.w + x.pw, 0), l: all.reduce((s, x) => s + x.l + x.pl, 0), t: all.reduce((s, x) => s + x.t, 0),
         rs: all.reduce((s, x) => s + x.rs, 0), ra: all.reduce((s, x) => s + x.ra, 0),
@@ -508,6 +539,21 @@ async function build(year, col) {
   const tRank = rankBy(teamDocs.map((t) => ({ id: t.key, v: t.totals.rs - t.totals.ra })), (t) => t.v);
   const wRank = rankBy(teamDocs.map((t) => ({ id: t.key, v: t.totals.w })), (t) => t.v);
   teamDocs.forEach((t) => { t.ranks = { runDiff: tRank.get(t.key) || null, wins: wRank.get(t.key) || null }; });
+  // Where each team stood among the league in each season (for the Summer -> Fall card)
+  for (const sid of sids) {
+    const season = seasonName(sid);
+    const inSeason = teamDocs.filter((t) => t.seasons[season]).map((t) => ({ id: t.key, ...t.seasons[season] }));
+    const ranks = {
+      winPct: rankBy(inSeason, (x) => x.winPct, { eligible: (x) => x.winPct !== null }),
+      rsPg: rankBy(inSeason, (x) => x.rsPg, { eligible: (x) => x.rsPg !== null }),
+      raPg: rankBy(inSeason, (x) => x.raPg, { desc: false, eligible: (x) => x.raPg !== null }),
+      avg: rankBy(inSeason, (x) => x.bat.avg, { eligible: (x) => x.bat.ab > 0 })
+    };
+    teamDocs.forEach((t) => {
+      if (!t.seasons[season]) return;
+      t.seasons[season].lgRank = Object.fromEntries(Object.entries(ranks).map(([k, m]) => [k, m.get(t.key) || null]));
+    });
+  }
 
   // --- League doc
   const leaders = {
