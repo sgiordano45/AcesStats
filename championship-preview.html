@@ -569,6 +569,87 @@
     font-weight: 600;
   }
 
+  .player-stat {
+    padding: 0.15rem 0.35rem;
+    border-radius: 6px;
+  }
+
+  /* Team leader in a category (among hitters with 20+ PA) */
+  .player-stat.leader {
+    background: var(--gold-gradient);
+    box-shadow: 0 2px 6px rgba(218,165,32,0.35);
+  }
+
+  .player-stat.leader .player-stat-value,
+  .player-stat.leader .player-stat-label {
+    color: #3d3200;
+  }
+
+  .team-leaders {
+    margin-top: 1rem;
+    background: white;
+    border: 2px solid var(--accent-color);
+    border-radius: 10px;
+    padding: 0.75rem;
+  }
+
+  .team-leaders-title {
+    text-align: center;
+    font-weight: 800;
+    font-size: 0.85rem;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    color: #3d3200;
+    margin-bottom: 0.5rem;
+  }
+
+  .team-leaders-title span {
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--text-light);
+  }
+
+  .team-leaders-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(78px, 1fr));
+    gap: 0.5rem;
+  }
+
+  .team-leader {
+    text-align: center;
+    background: #fffbea;
+    border-radius: 8px;
+    padding: 0.4rem 0.25rem;
+  }
+
+  .team-leader-label {
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    color: var(--text-light);
+  }
+
+  .team-leader-value {
+    font-weight: 800;
+    color: #3d3200;
+  }
+
+  .team-leader-name {
+    font-size: 0.8rem;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+
+  .team-leader-name a {
+    color: var(--text-dark);
+    text-decoration: none;
+  }
+
+  .team-leader-name a:hover {
+    color: var(--primary-color);
+  }
+
   .vs-divider {
     font-size: 2rem;
     font-weight: 800;
@@ -2015,77 +2096,114 @@
     }).join('');
   }
 
+  // Top Hitters categories. Leaders are across each team's hitters with 20+ PA.
+  const MIN_PA = 20;
+  const HITTER_STATS = [
+    { key: 'avg', label: 'AVG', value: p => Number(p.ba || p.avg || p.battingAverage || 0), format: v => v.toFixed(3) },
+    { key: 'hits', label: 'Hits', value: p => Number(p.hits || p.h || 0), format: v => String(v) },
+    { key: 'runs', label: 'Runs', value: p => Number(p.runs || p.r || 0), format: v => String(v) },
+    { key: 'bpi', label: 'BPI', value: p => Number(p.acesBPI || p.AcesWar || 0), format: v => v.toFixed(1) },
+    { key: 'bwar', label: 'bWAR', value: p => { const v = p.bwar ?? p.bwarSimp; return v === null || v === undefined || v === '' ? null : Number(v); }, format: v => v.toFixed(2) }
+  ];
+
   function renderTopHitters() {
     const container = document.getElementById('topHittersGrid');
-    
-    const awayPlayers = getTopPlayers(awayTeam, 5);
-    const homePlayers = getTopPlayers(homeTeam, 5);
+
+    const column = (teamName) => {
+      const hitters = qualifiedHitters(teamName);
+      const leaders = teamLeaders(hitters);
+      return `
+        <div class="team-players">
+          <div class="team-players-header">${formatTeamName(teamName)}</div>
+          ${renderPlayerCards(topByBPI(hitters, 5), leaders)}
+          ${renderTeamLeaders(leaders)}
+        </div>
+      `;
+    };
 
     container.innerHTML = `
-      <div class="team-players">
-        <div class="team-players-header">${formatTeamName(awayTeam)}</div>
-        ${renderPlayerCards(awayPlayers)}
-      </div>
+      ${column(awayTeam)}
       <div class="vs-divider">VS</div>
-      <div class="team-players">
-        <div class="team-players-header">${formatTeamName(homeTeam)}</div>
-        ${renderPlayerCards(homePlayers)}
-      </div>
+      ${column(homeTeam)}
     `;
   }
 
-  function getTopPlayers(teamName, count) {
-    return playerData
-      .filter(p => {
-        if (!teamsMatch(p.team, teamName)) return false;
-        // Require minimum 20 plate appearances
-        const pa = (p.atBats || p.ab || 0) + (p.walks || p.bb || 0) + (p.hbp || 0) + (p.sf || 0);
-        return pa >= 20;
-      })
-      .sort((a, b) => {
-        const bpiA = a.acesBPI || a.AcesWar || 0;
-        const bpiB = b.acesBPI || b.AcesWar || 0;
-        return bpiB - bpiA;
-      })
+  function qualifiedHitters(teamName) {
+    return playerData.filter(p => {
+      if (!teamsMatch(p.team, teamName)) return false;
+      const pa = (p.atBats || p.ab || 0) + (p.walks || p.bb || 0) + (p.hbp || 0) + (p.sf || 0);
+      return pa >= MIN_PA;
+    });
+  }
+
+  function topByBPI(hitters, count) {
+    return [...hitters]
+      .sort((a, b) => (b.acesBPI || b.AcesWar || 0) - (a.acesBPI || a.AcesWar || 0))
       .slice(0, count);
   }
 
-  function renderPlayerCards(players) {
+  // { key: { value, players: [...] } } — every player tied for the top, if the top is above 0
+  function teamLeaders(hitters) {
+    const leaders = {};
+    HITTER_STATS.forEach(stat => {
+      const rows = hitters.map(p => ({ p, v: stat.value(p) })).filter(r => r.v !== null && Number.isFinite(r.v));
+      if (!rows.length) return;
+      const best = Math.max(...rows.map(r => r.v));
+      if (best <= 0) return;
+      leaders[stat.key] = { value: best, players: rows.filter(r => r.v === best).map(r => r.p) };
+    });
+    return leaders;
+  }
+
+  function playerLink(player) {
+    const playerId = player.id || player.playerId || player.name?.toLowerCase().replace(/\s+/g, '_');
+    return `<a href="player.html?id=${encodeURIComponent(playerId)}">${esc(player.name || 'Unknown')}</a>`;
+  }
+
+  function renderTeamLeaders(leaders) {
+    const items = HITTER_STATS.map(stat => {
+      const lead = leaders[stat.key];
+      if (!lead) {
+        return `<div class="team-leader"><div class="team-leader-label">${stat.label}</div><div class="team-leader-value">-</div></div>`;
+      }
+      const names = lead.players.slice(0, 2).map(playerLink).join(', ');
+      const more = lead.players.length > 2 ? ` +${lead.players.length - 2}` : '';
+      return `
+        <div class="team-leader">
+          <div class="team-leader-label">${stat.label}</div>
+          <div class="team-leader-value">${stat.format(lead.value)}</div>
+          <div class="team-leader-name">${names}${more}</div>
+        </div>`;
+    }).join('');
+    return `
+      <div class="team-leaders">
+        <div class="team-leaders-title">🏅 Team Leaders <span>(${MIN_PA}+ PA)</span></div>
+        <div class="team-leaders-grid">${items}</div>
+      </div>`;
+  }
+
+  function renderPlayerCards(players, leaders = {}) {
     if (players.length === 0) {
       return '<div class="no-data">No players found</div>';
     }
 
     return players.map((player, index) => {
-      const playerId = player.id || player.playerId || player.name?.toLowerCase().replace(/\s+/g, '_');
-      const ba = (player.ba || player.avg || player.battingAverage || 0).toFixed(3);
-      const hits = player.hits || player.h || 0;
-      const runs = player.runs || player.r || 0;
-      const acesBPI = (player.acesBPI || player.AcesWar || 0).toFixed(1);
       const isMVP = index === 0;
+      const stats = HITTER_STATS.map(stat => {
+        const v = stat.value(player);
+        const isLeader = !!leaders[stat.key]?.players.includes(player);
+        return `
+            <div class="player-stat${isLeader ? ' leader' : ''}"${isLeader ? ` title="Team leader in ${stat.label}"` : ''}>
+              <div class="player-stat-value">${v === null ? '-' : stat.format(v)}</div>
+              <div class="player-stat-label">${stat.label}</div>
+            </div>`;
+      }).join('');
 
       return `
         <div class="player-card ${isMVP ? 'mvp' : ''}">
           <span class="player-rank">${index + 1}</span>
-          <span class="player-name">
-            <a href="player.html?id=${encodeURIComponent(playerId)}">${player.name || 'Unknown'}</a>
-          </span>
-          <div class="player-stats">
-            <div class="player-stat">
-              <div class="player-stat-value">${ba}</div>
-              <div class="player-stat-label">AVG</div>
-            </div>
-            <div class="player-stat">
-              <div class="player-stat-value">${hits}</div>
-              <div class="player-stat-label">Hits</div>
-            </div>
-            <div class="player-stat">
-              <div class="player-stat-value">${runs}</div>
-              <div class="player-stat-label">Runs</div>
-            </div>
-            <div class="player-stat">
-              <div class="player-stat-value">${acesBPI}</div>
-              <div class="player-stat-label">BPI</div>
-            </div>
+          <span class="player-name">${playerLink(player)}</span>
+          <div class="player-stats">${stats}
           </div>
         </div>
       `;
