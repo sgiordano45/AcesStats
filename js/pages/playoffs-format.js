@@ -15,7 +15,8 @@
 // series shape, one game per series, in winners, losers and championship
 // arrays. Each game is a series with id 'g1'..'g21' (numbered as on the
 // printed bracket), a column `col`, and slots that can also be
-// { loser: seriesId }. homeTeam is 1, 2 or 'seed' (better seed at home).
+// { loser: seriesId }. homeTeam is 1, 2 or 'seed' (better seed at home; in the
+// losers' bracket, the team that dropped from the later winners' round first).
 // G21 is only played when the losers' bracket team wins G20.
 
 import { escapeHtml as esc } from '../ui/format.js';
@@ -266,7 +267,7 @@ export async function editFormat(data, { teamCount, label, seasonId = '' }) {
   }
 
   function homeOptions(s, g) {
-    const opts = [['seed', 'Better seed'], [1, `${label(s.team1)} home`], [2, `${label(s.team2)} home`]];
+    const opts = [['seed', s.bracket === 'losers' ? 'Later drop, then seed' : 'Better seed'], [1, `${label(s.team1)} home`], [2, `${label(s.team2)} home`]];
     return opts.map(([v, text]) => `<option value="${v}"${String(g.homeTeam) === String(v) ? ' selected' : ''}>${esc(text)}</option>`).join('');
   }
 

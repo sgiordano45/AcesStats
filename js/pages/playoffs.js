@@ -20,7 +20,9 @@
 // (shape described in playoffs-format.js) and seasons/{id}/games.
 //
 // Double elimination (fall): one game per series; game docs are playoff_g{n};
-// a slot can be the loser of a game; home is the better seed unless set;
+// a slot can be the loser of a game; home is the better seed unless set,
+// except in the losers' bracket, where the team that dropped from the later
+// winners' round is home (by round, not date) and seed breaks a tie;
 // G21 is cancelled on the schedule when the winners' bracket team takes G20.
 
 import { initPage, pageReady, showPageError } from '../core/app.js';
@@ -63,15 +65,33 @@ const scored = (g) => g.team1Score !== null && g.team1Score !== undefined && g.t
 /**
  * Side (1|2) at home. The schedule wins: once both teams are known and the
  * game doc's home team is one of them (e.g. flipped in Admin > Schedule), use
- * it. Otherwise the per-game setting, or 'seed' = the better seed.
+ * it. Otherwise the per-game setting, or 'seed': in the losers' bracket the
+ * team that dropped from the later winners' round is home, and the better
+ * seed breaks a tie (and decides every other game).
  */
 function homeSide(s, g) {
   const docSide = scheduleHomeSide(s, g);
   if (docSide) return docSide;
   if (g.homeTeam === 1 || g.homeTeam === 2) return g.homeTeam;
+  if (s.bracket === 'losers') {
+    const r1 = dropRound(s.team1);
+    const r2 = dropRound(s.team2);
+    if (r1 && r2 && r1 !== r2) return r2 > r1 ? 2 : 1;
+  }
   const a = team(s.team1).seed;
   const b = team(s.team2).seed;
   return a && b && b < a ? 2 : 1;
+}
+
+/**
+ * Winners' bracket round (column) a losers' bracket team dropped from, traced
+ * back through the losers' games it has won; 0 if not known yet.
+ */
+function dropRound(slot) {
+  if (slot?.loser) return Number(findSeries(slot.loser)?.col) || 0;
+  const from = slot?.from ? findSeries(slot.from) : null;
+  if (from?.bracket === 'losers' && from.winner) return dropRound(from.winner === 1 ? from.team1 : from.team2);
+  return 0;
 }
 
 /** 1|2 if the game doc names one of this game's real teams as home, else 0. */
@@ -271,7 +291,7 @@ function deCard(s) {
     <header><span class="po-sid">${esc(s.id.toUpperCase())}</span><span class="po-sstate">${esc(state)}</span></header>
     ${row(t1, g.team1Score, 1)}
     ${row(t2, g.team2Score, 2)}
-    <footer class="po-de-foot"><span>${esc(when)}${(t1.real && t2.real) || g.homeTeam !== 'seed' ? ` \u00b7 ${esc((home === 1 ? t1 : t2).name)} home` : ''}</span>${lt ? `<span>Loser to ${esc(lt)}</span>` : ''}</footer>
+    <footer class="po-de-foot"><span>${esc(when)}${s.ifNecessary && !played ? ' \u00b7 Home by pre-game coin flip' : (t1.real && t2.real) || g.homeTeam !== 'seed' ? ` \u00b7 ${esc((home === 1 ? t1 : t2).name)} home` : ''}</span>${lt ? `<span>Loser to ${esc(lt)}</span>` : ''}</footer>
   </article>`;
 }
 
