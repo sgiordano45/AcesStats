@@ -821,6 +821,34 @@
     color: var(--text-light);
   }
 
+  .stat-view-toggle {
+    display: flex;
+    justify-content: center;
+    gap: 0.4rem;
+    flex-wrap: wrap;
+    margin-bottom: 1.25rem;
+  }
+
+  .stat-view-btn {
+    font-size: 0.85rem;
+    padding: 0.35rem 0.9rem;
+  }
+
+  .stat-view-note {
+    text-align: center;
+    font-size: 0.85rem;
+    color: var(--text-light);
+    margin-top: 0.75rem;
+  }
+
+  .stat-view-note:empty {
+    display: none;
+  }
+
+  .stats-comparison > .no-data {
+    grid-column: 1 / -1;
+  }
+
   .countdown-caption {
     margin-top: 1.25rem;
     font-weight: 700;
@@ -1024,9 +1052,11 @@
       <h2>Team Batting Comparison</h2>
     </div>
     <div class="section-content">
+      <div class="stat-view-toggle" id="battingViewToggle" role="tablist"></div>
       <div class="stats-comparison" id="battingComparison">
         Loading batting stats...
       </div>
+      <div class="stat-view-note" id="battingViewNote"></div>
     </div>
   </div>
 
@@ -1037,9 +1067,11 @@
       <h2>Team Pitching Comparison</h2>
     </div>
     <div class="section-content">
+      <div class="stat-view-toggle" id="pitchingViewToggle" role="tablist"></div>
       <div class="stats-comparison" id="pitchingComparison">
         Loading pitching stats...
       </div>
+      <div class="stat-view-note" id="pitchingViewNote"></div>
     </div>
   </div>
 
@@ -1067,6 +1099,7 @@
     getCurrentSeason,
     getAllSeasons
   } from './firebase-data.js';
+  import { statIdOf } from './js/domain/player-id.js';
 
   // Global data
   let currentSeason = null;
@@ -1090,6 +1123,21 @@
   let challengerSide = '';      // 'home' or 'away' on the title game
   let playInGame = null;
   let ifNecessaryGame = null;
+
+  // Team batting/pitching views: this season, all-time, or head-to-head.
+  // All-time and H2H count seasons from HISTORY_SINCE on (game-level stats era).
+  const HISTORY_SINCE = 2026;
+  const STAT_VIEWS = [
+    ['season', 'This Season'],
+    ['alltime', `All-Time (${HISTORY_SINCE}+)`],
+    ['h2h', `Head-to-Head (${HISTORY_SINCE}+)`]
+  ];
+  let battingView = 'season';
+  let pitchingView = 'season';
+  let battingToken = 0;          // ignore a slow load once the view has changed again
+  let pitchingToken = 0;
+  let historyPromise = null;     // aggregatedPlayerStats docs, loaded on first use
+  const pitchingGamesCache = new Map();   // stats ID -> that pitcher's game docs
 
   // URL params
   const urlParams = new URLSearchParams(window.location.search);
@@ -1217,6 +1265,20 @@
         setChallenger(btn.dataset.challenger);
         renderTabs();
         renderMatchupSections();
+      });
+
+      // This Season / All-Time / Head-to-Head switches on the team stat sections
+      document.getElementById('battingViewToggle').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-view]');
+        if (!btn || btn.dataset.view === battingView) return;
+        battingView = btn.dataset.view;
+        renderBattingComparison();
+      });
+      document.getElementById('pitchingViewToggle').addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-view]');
+        if (!btn || btn.dataset.view === pitchingView) return;
+        pitchingView = btn.dataset.view;
+        renderPitchingComparison();
       });
 
     } catch (error) {
@@ -2030,11 +2092,39 @@
     }).join('');
   }
 
-  function renderBattingComparison() {
+  async function renderBattingComparison() {
     const container = document.getElementById('battingComparison');
-    
-    const awayStats = calculateTeamBattingStats(awayTeam);
-    const homeStats = calculateTeamBattingStats(homeTeam);
+    const note = document.getElementById('battingViewNote');
+    const view = battingView;
+    const token = ++battingToken;
+    renderViewToggle('battingViewToggle', view);
+
+    let awayStats, homeStats;
+    if (view === 'season') {
+      awayStats = calculateTeamBattingStats(awayTeam);
+      homeStats = calculateTeamBattingStats(homeTeam);
+    } else {
+      container.innerHTML = '<div class="no-data">Loading batting stats...</div>';
+      note.textContent = '';
+      try {
+        [awayStats, homeStats] = await Promise.all([
+          historyBattingStats(awayTeam, view === 'h2h' ? homeTeam : null),
+          historyBattingStats(homeTeam, view === 'h2h' ? awayTeam : null)
+        ]);
+      } catch (err) {
+        console.error('❌ Batting history:', err);
+        if (token === battingToken) container.innerHTML = '<div class="no-data">Couldn\'t load these stats. Please try again.</div>';
+        return;
+      }
+      if (token !== battingToken) return;
+    }
+
+    note.textContent = viewNote(view, awayStats, homeStats);
+    if (view === 'h2h' && !awayStats.games && !homeStats.games) {
+      container.innerHTML = `<div class="no-data">No head-to-head batting stats since ${HISTORY_SINCE} yet.</div>`;
+      note.textContent = '';
+      return;
+    }
 
     // Determine advantages
     const avgAdv = parseFloat(awayStats.avg) > parseFloat(homeStats.avg) ? 'away' : 
@@ -2111,11 +2201,39 @@
     };
   }
 
-  function renderPitchingComparison() {
+  async function renderPitchingComparison() {
     const container = document.getElementById('pitchingComparison');
-    
-    const awayStats = calculateTeamPitchingStats(awayTeam);
-    const homeStats = calculateTeamPitchingStats(homeTeam);
+    const note = document.getElementById('pitchingViewNote');
+    const view = pitchingView;
+    const token = ++pitchingToken;
+    renderViewToggle('pitchingViewToggle', view);
+
+    let awayStats, homeStats;
+    if (view === 'season') {
+      awayStats = calculateTeamPitchingStats(awayTeam);
+      homeStats = calculateTeamPitchingStats(homeTeam);
+    } else {
+      container.innerHTML = '<div class="no-data">Loading pitching stats...</div>';
+      note.textContent = '';
+      try {
+        [awayStats, homeStats] = await Promise.all([
+          historyPitchingStats(awayTeam, view === 'h2h' ? homeTeam : null),
+          historyPitchingStats(homeTeam, view === 'h2h' ? awayTeam : null)
+        ]);
+      } catch (err) {
+        console.error('❌ Pitching history:', err);
+        if (token === pitchingToken) container.innerHTML = '<div class="no-data">Couldn\'t load these stats. Please try again.</div>';
+        return;
+      }
+      if (token !== pitchingToken) return;
+    }
+
+    note.textContent = viewNote(view, awayStats, homeStats);
+    if (view === 'h2h' && !awayStats.games && !homeStats.games) {
+      container.innerHTML = `<div class="no-data">No head-to-head pitching stats since ${HISTORY_SINCE} yet.</div>`;
+      note.textContent = '';
+      return;
+    }
 
     // Determine advantages (lower ERA is better)
     const eraAdv = parseFloat(awayStats.era) < parseFloat(homeStats.era) ? 'away' :
@@ -2173,6 +2291,138 @@
       totalIP: totalIP.toFixed(1),
       totalRunsAllowed
     };
+  }
+
+  function renderViewToggle(id, view) {
+    document.getElementById(id).innerHTML = STAT_VIEWS.map(([key, label]) =>
+      `<button type="button" class="matchup-tab stat-view-btn${key === view ? ' active' : ''}" role="tab" aria-selected="${key === view}" data-view="${key}">${label}</button>`
+    ).join('');
+  }
+
+  function viewNote(view, a, b) {
+    if (view === 'alltime') return `Every game since ${HISTORY_SINCE}, playoffs included.`;
+    if (view === 'h2h') {
+      const n = Math.max(a.games || 0, b.games || 0);
+      return `${formatTeamName(awayTeam)} and ${formatTeamName(homeTeam)} against each other since ${HISTORY_SINCE}: ${n} game${n === 1 ? '' : 's'}, playoffs included.`;
+    }
+    return '';
+  }
+
+  // Season keys look like "2026-fall" or "2026-fall-orange"
+  function inHistory(seasonKey) {
+    return parseInt(String(seasonKey || '').slice(0, 4), 10) >= HISTORY_SINCE;
+  }
+
+  function keyTeam(seasonKey, stats) {
+    return String(seasonKey).split('-').slice(2).join('-') || stats?.team || '';
+  }
+
+  function seasonIdOf(seasonKey) {
+    return String(seasonKey).split('-').slice(0, 2).join('-');
+  }
+
+  function vsLine(vsOpponent, opponent) {
+    const key = Object.keys(vsOpponent || {}).find(k => teamsMatch(k, opponent));
+    return key ? vsOpponent[key] : null;
+  }
+
+  function loadHistory() {
+    if (!historyPromise) {
+      historyPromise = getDocs(collection(db, 'aggregatedPlayerStats'))
+        .then(snap => snap.docs.map(d => ({ id: d.id, ...d.data() })).filter(d => d.migrated !== true))
+        .catch(err => { historyPromise = null; throw err; });
+    }
+    return historyPromise;
+  }
+
+  function pitchingGamesFor(statId) {
+    if (!statId) return Promise.resolve([]);
+    if (!pitchingGamesCache.has(statId)) {
+      pitchingGamesCache.set(statId, getDocs(collection(db, 'pitchingStats', statId, 'games'))
+        .then(snap => snap.docs.map(d => ({ id: d.id, ...d.data() })))
+        .catch(err => { console.warn(`Could not load pitching games for ${statId}:`, err); return []; }));
+    }
+    return pitchingGamesCache.get(statId);
+  }
+
+  function battingSummary(atBats, hits, runs, games) {
+    const g = Math.max(games, 1);
+    const avg = atBats > 0 ? Math.round((hits / atBats) * 1000) : 0;
+    return {
+      avg: avg.toString().padStart(3, '0'),
+      runsPerGame: (runs / g).toFixed(1),
+      hitsPerGame: (hits / g).toFixed(1),
+      totalRuns: runs,
+      games
+    };
+  }
+
+  function pitchingSummary(innings, runsAllowed, games = 0) {
+    return {
+      era: innings > 0 ? ((runsAllowed * 7) / innings).toFixed(2) : 'N/A',
+      totalIP: innings.toFixed(1),
+      totalRunsAllowed: runsAllowed,
+      games
+    };
+  }
+
+  /**
+   * Team batting since HISTORY_SINCE from each player's season lines (team
+   * from the season key or the line). With an opponent, only the season's
+   * vsOpponent line for that team. Team games per season = the most any
+   * player played, as on This Season.
+   */
+  async function historyBattingStats(teamName, opponent = null) {
+    const docs = await loadHistory();
+    let atBats = 0, hits = 0, runs = 0;
+    const gamesBySeason = new Map();
+    docs.forEach(d => {
+      Object.entries(d.seasons || {}).forEach(([key, season]) => {
+        if (!season || !inHistory(key) || key.endsWith('-sub')) return;
+        if (!teamsMatch(keyTeam(key, season), teamName)) return;
+        const line = opponent ? vsLine(season.vsOpponent, opponent) : season;
+        if (!line) return;
+        atBats += Number(line.atBats || line.ab || 0);
+        hits += Number(line.hits || line.h || 0);
+        runs += Number(line.runs || line.r || 0);
+        const sid = seasonIdOf(key);
+        gamesBySeason.set(sid, Math.max(gamesBySeason.get(sid) || 0, Number(line.games || line.g || 0)));
+      });
+    });
+    const games = [...gamesBySeason.values()].reduce((a, b) => a + b, 0);
+    return battingSummary(atBats, hits, runs, games);
+  }
+
+  /**
+   * Team pitching since HISTORY_SINCE. All-time sums the season lines;
+   * head-to-head reads the per-game pitching docs (no vsOpponent for pitching).
+   */
+  async function historyPitchingStats(teamName, opponent = null) {
+    const docs = await loadHistory();
+    const teamLines = (d) => Object.entries(d.pitchingSeasons || {})
+      .filter(([key, season]) => season && inHistory(key) && teamsMatch(keyTeam(key, season), teamName));
+
+    if (!opponent) {
+      let innings = 0, runsAllowed = 0;
+      docs.forEach(d => teamLines(d).forEach(([, season]) => {
+        innings += parseFloat(season.inningsPitched || season.IP || 0) || 0;
+        runsAllowed += Number(season.runsAllowed || season['runs allowed'] || 0) || 0;
+      }));
+      return pitchingSummary(innings, runsAllowed);
+    }
+
+    const ids = [...new Set(docs.filter(d => teamLines(d).length).map(d => statIdOf(d)).filter(Boolean))];
+    const lists = await Promise.all(ids.map(pitchingGamesFor));
+    let innings = 0, runsAllowed = 0;
+    const games = new Set();
+    lists.flat().forEach(g => {
+      if (!inHistory(g.seasonId)) return;
+      if (!teamsMatch(g.teamId || g.team, teamName) || !teamsMatch(g.opponent, opponent)) return;
+      innings += parseFloat(g.inningsPitched || 0) || 0;
+      runsAllowed += Number(g.runsAllowed || 0) || 0;
+      games.add(g.gameDocId || `${g.seasonId}_${g.gameId}`);
+    });
+    return pitchingSummary(innings, runsAllowed, games.size);
   }
 
   function renderHistory() {
