@@ -1141,6 +1141,19 @@
     </div>
   </div>
 
+  <!-- Top Pitchers -->
+  <div class="section-card">
+    <div class="section-header gold">
+      <span style="font-size: 1.3rem;">🎯</span>
+      <h2>Top Pitchers</h2>
+    </div>
+    <div class="section-content">
+      <div class="comparison-grid" id="topPitchersGrid">
+        Loading top pitchers...
+      </div>
+    </div>
+  </div>
+
   <!-- Team Pitching Stats -->
   <div class="section-card">
     <div class="section-header">
@@ -1376,6 +1389,7 @@
     renderJourneys();
     renderTopHitters();
     renderBattingComparison();
+    renderTopPitchers();
     renderPitchingComparison();
     renderHistory();
   }
@@ -2096,14 +2110,33 @@
     }).join('');
   }
 
-  // Top Hitters categories. Leaders are across each team's hitters with 20+ PA.
+  // Top Hitters / Top Pitchers card stats. Leaders are across the team's whole
+  // staff or qualified hitters, not just the cards shown.
+  //   value(p): number for finding the leader (null = no value)
+  //   display(p): text on the card (default: format(value))
+  //   lower: lowest wins (ERA); eligible(p): who can lead; lead: false = no leader
   const MIN_PA = 20;
+  const ERA_MIN_IP = 7;   // one full game
+  const numOrNull = v => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const pitcherIP = p => parseFloat(p.inningsPitched || p.IP || 0) || 0;
+  const pitcherRA = p => Number(p.runsAllowed || p['runs allowed'] || 0) || 0;
+
   const HITTER_STATS = [
     { key: 'avg', label: 'AVG', value: p => Number(p.ba || p.avg || p.battingAverage || 0), format: v => v.toFixed(3) },
     { key: 'hits', label: 'Hits', value: p => Number(p.hits || p.h || 0), format: v => String(v) },
     { key: 'runs', label: 'Runs', value: p => Number(p.runs || p.r || 0), format: v => String(v) },
     { key: 'bpi', label: 'BPI', value: p => Number(p.acesBPI || p.AcesWar || 0), format: v => v.toFixed(1) },
-    { key: 'bwar', label: 'bWAR', value: p => { const v = p.bwar ?? p.bwarSimp; return v === null || v === undefined || v === '' ? null : Number(v); }, format: v => v.toFixed(2) }
+    { key: 'bwar', label: 'bWAR', value: p => numOrNull(p.bwar ?? p.bwarSimp), format: v => v.toFixed(2) }
+  ];
+
+  const PITCHER_STATS = [
+    { key: 'g', label: 'G', value: p => Number(p.games || p.g || 0), format: v => String(v), lead: false },
+    { key: 'ip', label: 'IP', value: pitcherIP, format: v => v.toFixed(1) },
+    { key: 'era', label: 'ERA', value: p => (pitcherIP(p) > 0 ? (pitcherRA(p) * 7) / pitcherIP(p) : null),
+      format: v => v.toFixed(2), lower: true, eligible: p => pitcherIP(p) >= ERA_MIN_IP },
+    { key: 'wins', label: 'W-L', leaderLabel: 'Wins', value: p => Number(p.wins || p.w || 0),
+      display: p => `${Number(p.wins || p.w || 0)}-${Number(p.losses || p.l || 0)}`, format: v => String(v) },
+    { key: 'k', label: 'K', value: p => Number(p.strikeouts || p.k || 0), format: v => String(v) }
   ];
 
   function renderTopHitters() {
@@ -2111,12 +2144,36 @@
 
     const column = (teamName) => {
       const hitters = qualifiedHitters(teamName);
-      const leaders = teamLeaders(hitters);
+      const leaders = teamLeaders(hitters, HITTER_STATS);
       return `
         <div class="team-players">
           <div class="team-players-header">${formatTeamName(teamName)}</div>
-          ${renderPlayerCards(topByBPI(hitters, 5), leaders)}
-          ${renderTeamLeaders(leaders)}
+          ${renderPlayerCards(topByBPI(hitters, 5), leaders, HITTER_STATS)}
+          ${renderTeamLeaders(leaders, HITTER_STATS, `${MIN_PA}+ PA`)}
+        </div>
+      `;
+    };
+
+    container.innerHTML = `
+      ${column(awayTeam)}
+      <div class="vs-divider">VS</div>
+      ${column(homeTeam)}
+    `;
+  }
+
+  function renderTopPitchers() {
+    const container = document.getElementById('topPitchersGrid');
+
+    const column = (teamName) => {
+      const staff = pitchingData
+        .filter(p => teamsMatch(p.team, teamName) && pitcherIP(p) > 0)
+        .sort((a, b) => pitcherIP(b) - pitcherIP(a));
+      const leaders = teamLeaders(staff, PITCHER_STATS);
+      return `
+        <div class="team-players">
+          <div class="team-players-header">${formatTeamName(teamName)}</div>
+          ${renderPlayerCards(staff.slice(0, 3), leaders, PITCHER_STATS, 'No pitching stats yet')}
+          ${staff.length ? renderTeamLeaders(leaders, PITCHER_STATS, `ERA: ${ERA_MIN_IP}+ IP`) : ''}
         </div>
       `;
     };
@@ -2142,15 +2199,20 @@
       .slice(0, count);
   }
 
-  // { key: { value, players: [...] } } — every player tied for the top, if the top is above 0
-  function teamLeaders(hitters) {
+  // { key: { value, players: [...] } }: everyone tied for the best value.
+  // Counting stats need a leader above 0.
+  function teamLeaders(rows, stats) {
     const leaders = {};
-    HITTER_STATS.forEach(stat => {
-      const rows = hitters.map(p => ({ p, v: stat.value(p) })).filter(r => r.v !== null && Number.isFinite(r.v));
-      if (!rows.length) return;
-      const best = Math.max(...rows.map(r => r.v));
-      if (best <= 0) return;
-      leaders[stat.key] = { value: best, players: rows.filter(r => r.v === best).map(r => r.p) };
+    stats.forEach(stat => {
+      if (stat.lead === false) return;
+      const vals = rows
+        .filter(p => !stat.eligible || stat.eligible(p))
+        .map(p => ({ p, v: stat.value(p) }))
+        .filter(r => r.v !== null && Number.isFinite(r.v));
+      if (!vals.length) return;
+      const best = stat.lower ? Math.min(...vals.map(r => r.v)) : Math.max(...vals.map(r => r.v));
+      if (!stat.lower && best <= 0) return;
+      leaders[stat.key] = { value: best, players: vals.filter(r => r.v === best).map(r => r.p) };
     });
     return leaders;
   }
@@ -2160,41 +2222,44 @@
     return `<a href="player.html?id=${encodeURIComponent(playerId)}">${esc(player.name || 'Unknown')}</a>`;
   }
 
-  function renderTeamLeaders(leaders) {
-    const items = HITTER_STATS.map(stat => {
+  function renderTeamLeaders(leaders, stats, qualifier) {
+    const items = stats.filter(stat => stat.lead !== false).map(stat => {
+      const label = stat.leaderLabel || stat.label;
       const lead = leaders[stat.key];
       if (!lead) {
-        return `<div class="team-leader"><div class="team-leader-label">${stat.label}</div><div class="team-leader-value">-</div></div>`;
+        return `<div class="team-leader"><div class="team-leader-label">${label}</div><div class="team-leader-value">-</div></div>`;
       }
       const names = lead.players.slice(0, 2).map(playerLink).join(', ');
       const more = lead.players.length > 2 ? ` +${lead.players.length - 2}` : '';
       return `
         <div class="team-leader">
-          <div class="team-leader-label">${stat.label}</div>
+          <div class="team-leader-label">${label}</div>
           <div class="team-leader-value">${stat.format(lead.value)}</div>
           <div class="team-leader-name">${names}${more}</div>
         </div>`;
     }).join('');
     return `
       <div class="team-leaders">
-        <div class="team-leaders-title">🏅 Team Leaders <span>(${MIN_PA}+ PA)</span></div>
+        <div class="team-leaders-title">🏅 Team Leaders <span>(${qualifier})</span></div>
         <div class="team-leaders-grid">${items}</div>
       </div>`;
   }
 
-  function renderPlayerCards(players, leaders = {}) {
+  function renderPlayerCards(players, leaders = {}, stats = HITTER_STATS, emptyText = 'No players found') {
     if (players.length === 0) {
-      return '<div class="no-data">No players found</div>';
+      return `<div class="no-data">${emptyText}</div>`;
     }
 
     return players.map((player, index) => {
       const isMVP = index === 0;
-      const stats = HITTER_STATS.map(stat => {
+      const cells = stats.map(stat => {
         const v = stat.value(player);
+        const text = stat.display ? stat.display(player) : (v === null ? '-' : stat.format(v));
         const isLeader = !!leaders[stat.key]?.players.includes(player);
+        const title = isLeader ? ` title="Team leader in ${stat.leaderLabel || stat.label}"` : '';
         return `
-            <div class="player-stat${isLeader ? ' leader' : ''}"${isLeader ? ` title="Team leader in ${stat.label}"` : ''}>
-              <div class="player-stat-value">${v === null ? '-' : stat.format(v)}</div>
+            <div class="player-stat${isLeader ? ' leader' : ''}"${title}>
+              <div class="player-stat-value">${text}</div>
               <div class="player-stat-label">${stat.label}</div>
             </div>`;
       }).join('');
@@ -2203,7 +2268,7 @@
         <div class="player-card ${isMVP ? 'mvp' : ''}">
           <span class="player-rank">${index + 1}</span>
           <span class="player-name">${playerLink(player)}</span>
-          <div class="player-stats">${stats}
+          <div class="player-stats">${cells}
           </div>
         </div>
       `;
