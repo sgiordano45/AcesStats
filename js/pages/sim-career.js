@@ -6,13 +6,16 @@
 // each game is simmed with the regular engine (js/domain/sim-engine.js).
 // Saved to your account: simCareers/{uid} (js/data/sim-career.js).
 //
-// Not built yet: training, event cards, the offseason (Aceys, FA draft),
-// playoffs. The offseason is a pass-through for now.
+// Between games: one training session (a drill that earns points), points
+// spent on ratings, and event cards (js/data/sim-career-events.js); some
+// cards fire during games. Not built yet: the offseason (Aceys, FA draft)
+// and playoffs; the offseason is a pass-through for now.
 
 import { initPage, pageReady } from '../core/app.js';
 import { loadSimPool } from '../data/sim.js';
 import { loadCareer, saveCareer, deleteCareer } from '../data/sim-career.js';
-import { RATING_KEYS, RATING_ABBR, positionTag, leagueSummary, reviveLeague, formatOf } from '../domain/sim-ratings.js';
+import { RATING_KEYS, RATING_ABBR, RATING_LABELS, positionTag, leagueSummary, reviveLeague, formatOf } from '../domain/sim-ratings.js';
+import { CAREER_EVENTS } from '../data/sim-career-events.js';
 import {
   makeTeam, newGame, planPA, commitPA, autoPA, paOdds,
   currentBatter, currentPitcher, battingOrder, randomConditions
@@ -20,7 +23,9 @@ import {
 import { bestNine, showUp, rotationPlan, fieldSlots } from '../domain/sim-teams.js';
 import {
   CALENDAR, calendarStop, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
-  WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine
+  WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
+  DRILLS, drillPoints, ratingCost, trainable, effectiveRatings, afterGame,
+  EVENT_ODDS, eligibleEvents, variantFor, pickEvent, fillText, applyEffects, markSeen
 } from '../domain/sim-career.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
 import { confirmModal } from '../ui/modal.js';
@@ -77,6 +82,59 @@ const lineTiles = (l) => `<div class="cr-tiles is-four">
   <div class="cr-tile"><b>${l.h}-${l.ab}</b><span>H-AB</span></div>
   <div class="cr-tile"><b>${l.d + l.t + l.hr}</b><span>XBH</span></div>
   <div class="cr-tile"><b>${l.r}</b><span>R</span></div></div>`;
+
+const TEMP_WORD = { timing: 'Timing' };
+function statusChips(c) {
+  const chips = [];
+  if (c.mood) chips.push(`<span class="cr-chip ${c.mood > 0 ? 'is-up' : 'is-down'}">Mood ${c.mood > 0 ? '+' : ''}${c.mood}</span>`);
+  for (const t of c.temps || []) {
+    chips.push(`<span class="cr-chip ${t.amount > 0 ? 'is-up' : 'is-down'}">${esc(TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat)} ${t.amount > 0 ? '+' : ''}${t.amount} · ${t.games} game${t.games === 1 ? '' : 's'}</span>`);
+  }
+  if (c.captain) chips.push('<span class="cr-chip">Captain</span>');
+  if (c.lateNext) chips.push('<span class="cr-chip is-down">Late to the next game</span>');
+  return chips.length ? `<div class="cr-chips">${chips.join('')}</div>` : '';
+}
+
+function trainTiles(c) {
+  const base = C.byId.get(c.playerId);
+  const keys = trainable(base?.pos);
+  return `<div class="cr-tiles${keys.length > 5 ? ' is-six' : ''}">${keys.map((k) => {
+    const cost = ratingCost(c.ratings[k]);
+    const can = cost !== null && c.points >= cost;
+    return `<div class="cr-tile" data-band="${band(c.ratings[k])}"><b>${Math.round(c.ratings[k])}</b><span>${esc(RATING_ABBR[k])}</span>
+      <button type="button" class="cr-raise" data-raise="${k}"${can ? '' : ' disabled'} aria-label="Raise ${esc(RATING_LABELS[k])}${cost ? ` for ${cost} points` : ''}">${cost === null ? 'Max' : `+1 · ${cost}`}</button></div>`;
+  }).join('')}</div>`;
+}
+
+function captainPicker(c) {
+  const spots = Array.from({ length: 10 }, (_, i) => i + 1);
+  return `<label class="cr-label" for="crBatSpot">Captain's call: your spot in the order</label>
+    <span class="aces-select-wrap"><select class="aces-select" id="crBatSpot">
+      <option value="0"${!c.batSpot ? ' selected' : ''}>Let the lineup decide</option>
+      ${spots.map((n) => `<option value="${n}"${c.batSpot === n ? ' selected' : ''}>Bat ${n}${['st', 'nd', 'rd'][n - 1] || 'th'}</option>`).join('')}
+    </select></span>`;
+}
+
+function trainingCard(c) {
+  if (!c.trainReady) {
+    return `<section class="aces-card cr-card"><h3 class="cr-h3">Training</h3>
+      <p class="cr-muted">${c.skip > 0 ? 'Your next session got eaten up. ' : ''}You get one session between games. Play your next game to train again.</p></section>`;
+  }
+  return `<section class="aces-card cr-card"><h3 class="cr-h3">Training · 1 session ready</h3>
+    <p class="cr-muted cr-small">Pick a drill. Earn up to 3 points.</p>
+    <div class="cr-drills">${Object.entries(DRILLS).map(([k, d]) => `<button type="button" class="aces-btn cr-drill" data-drill="${k}"><strong>${esc(d.label)}</strong><span>${esc(d.blurb)}</span></button>`).join('')}</div>
+  </section>`;
+}
+
+async function raise(k) {
+  const c = C.career;
+  const cost = ratingCost(c.ratings[k]);
+  if (cost === null || c.points < cost) return;
+  c.points -= cost;
+  c.ratings[k] = Math.round(c.ratings[k]) + 1;
+  await save();
+  renderHub();
+}
 
 function todayLine(b) {
   if (!b) return '';
@@ -190,6 +248,10 @@ function renderHub() {
     </section>`;
   }
 
+  const pending = c.pending ? CAREER_EVENTS.find((e) => e.id === c.pending.id) : null;
+  if (pending) main = '<section class="aces-card cr-card cr-event" id="crEvent"></section>';
+  const canTrain = st.kind === 'season' && !done && !pending;
+
   $('crHub').innerHTML = `
     <section class="aces-card cr-card">
       <div class="cr-row">
@@ -199,10 +261,13 @@ function renderHub() {
         </div>
         <span class="cr-points" title="Training points">${c.points} pts</span>
       </div>
-      ${ratingTiles(c.ratings)}
-      <p class="cr-muted cr-small">Training (spend your points to raise ratings) is coming next.</p>
+      ${statusChips(c)}
+      ${trainTiles(c)}
+      <p class="cr-muted cr-small">Spend points to raise a rating. Each point costs more the higher the rating, up to 80.</p>
+      ${c.captain ? captainPicker(c) : ''}
     </section>
     ${main}
+    ${canTrain ? trainingCard(c) : ''}
     <section class="aces-card cr-card">
       <h3 class="cr-h3">This season</h3>
       ${lineTiles(c.season)}
@@ -211,11 +276,21 @@ function renderHub() {
     </section>
     ${played.length ? `<section class="aces-card cr-card">
       <h3 class="cr-h3">Results</h3>
-      <ol class="cr-results">${played.slice().reverse().map((x) => `<li><span>${x.home ? 'vs' : 'at'} ${esc(capWords(x.opp))}</span><span class="${x.res.us > x.res.them ? 'is-win' : x.res.us < x.res.them ? 'is-loss' : ''}">${x.res.us > x.res.them ? 'W' : x.res.us < x.res.them ? 'L' : 'T'} ${x.res.us}-${x.res.them}</span><span class="cr-muted">${esc(x.res.line || '')}</span></li>`).join('')}</ol>
+      <ol class="cr-results">${played.slice().reverse().map((x) => {
+        const r = x.res.forfeit ? 'W' : x.res.us > x.res.them ? 'W' : x.res.us < x.res.them ? 'L' : 'T';
+        return `<li><span>${x.home ? 'vs' : 'at'} ${esc(capWords(x.opp))}</span><span class="${r === 'W' ? 'is-win' : r === 'L' ? 'is-loss' : ''}">${r} ${x.res.us}-${x.res.them}${x.res.forfeit ? ' (forfeit)' : ''}</span><span class="cr-muted">${esc(x.res.line || '')}</span></li>`;
+      }).join('')}</ol>
     </section>` : ''}
     <p class="cr-foot"><button type="button" class="aces-btn is-ghost" id="crReset">Start a new career</button></p>`;
 
   $('crPlay')?.addEventListener('click', () => (c.game ? resumeGame() : startGame(i)));
+  if (pending) {
+    const ev = variantFor(pending, c, {});
+    eventCard($('crEvent'), ev, c.pending.vars || {}, { onDone: () => { c.pending = null; save(); renderHub(); } });
+  }
+  $('crHub').querySelectorAll('[data-raise]').forEach((b) => b.addEventListener('click', () => raise(b.dataset.raise)));
+  $('crHub').querySelectorAll('[data-drill]').forEach((b) => b.addEventListener('click', () => startDrill(b.dataset.drill)));
+  $('crBatSpot')?.addEventListener('change', (e) => { c.batSpot = Number(e.target.value) || 0; save(); });
   $('crEndSeason')?.addEventListener('click', endSeason);
   $('crNextSeason')?.addEventListener('click', async () => {
     c.stop = (c.stop + 1) % CALENDAR.length;
@@ -250,7 +325,7 @@ async function endSeason() {
 function me() {
   const c = C.career;
   const base = C.byId.get(c.playerId);
-  return { ...base, ratings: { ...c.ratings }, team: c.teamName };
+  return { ...base, ratings: effectiveRatings(c.ratings, c.temps).ratings, team: c.teamName };
 }
 
 function rosterOf(key) {
@@ -259,28 +334,45 @@ function rosterOf(key) {
   return key === c.team ? [me(), ...ps] : ps;
 }
 
-function sideFor(key, { mine = false } = {}) {
+function sideFor(key, { mine = false, late = false } = {}) {
+  const c = C.career;
   const roster = rosterOf(key);
   let ids = showUp(roster);
-  if (mine && !ids.includes(C.career.playerId)) ids = [C.career.playerId, ...ids];
+  if (mine && !ids.includes(c.playerId)) ids = [c.playerId, ...ids];
   const ps = ids.map((id) => roster.find((p) => p.id === id)).filter(Boolean);
-  const { field } = bestNine(ps, { slots: fieldSlots(ps.length, fmt().key) });
-  const bench = ps.length - Object.keys(field).length;
+  // Late (500 unread): he's on the roster but not in the lineup or the field until the 2nd inning.
+  const playing = late ? ps.filter((p) => p.id !== c.playerId) : ps;
+  const { field } = bestNine(playing, { slots: fieldSlots(playing.length, fmt().key) });
+  const bench = playing.length - Object.keys(field).length;
+  let lineup = battingOrder(playing);
+  if (mine && c.captain && c.batSpot && !late) {
+    lineup = lineup.filter((id) => id !== c.playerId);
+    lineup.splice(Math.min(c.batSpot - 1, lineup.length), 0, c.playerId);
+  }
   return makeTeam({
     name: capWords(key), color: colorOf(key), cpu: !mine, players: ps,
-    lineup: battingOrder(ps), field, plan: bench > 0 ? rotationPlan(ps, field) : null
+    lineup, field, plan: bench > 0 ? rotationPlan(playing, field) : null
   });
 }
 
 function startGame(i) {
   const c = C.career;
   const gm = c.schedule[i];
-  const mine = sideFor(c.team, { mine: true });
+  const late = !!c.lateNext;
+  const mine = sideFor(c.team, { mine: true, late });
   const opp = sideFor(gm.opp);
   const [away, home] = gm.home ? [opp, mine] : [mine, opp];
   const league = fmt().key === 'summer' && C.pool.summerLeague ? C.pool.summerLeague : C.pool.league;
   const g = newGame({ away, home, league: leagueSummary(league), conditions: randomConditions(), park: fmt().park });
-  g.career = { mine: gm.home ? 1 : 0, sched: i, seen: 0 };
+  g.career = {
+    mine: gm.home ? 1 : 0, sched: i, seen: 0,
+    timing: effectiveRatings(c.ratings, c.temps).timing,   // swing-window steps from boosts
+    late,              // joins the lineup in the 2nd inning
+    ejected: false,
+    evDone: false,     // one in-game card a game
+    queue: null        // an in-game card waiting to be shown: { id, vars, ctx }
+  };
+  c.lateNext = false;
   c.game = g;
   c.ab = null;
   save();
@@ -292,21 +384,74 @@ function startGame(i) {
 // ---------------------------------------------------------------------------
 
 const G = () => C.career.game;
-const myTurn = (g) => !g.over && g.half === g.career.mine && currentBatter(g).id === C.career.playerId;
+const myTurn = (g) => !g.over && !g.career.ejected && g.half === g.career.mine && currentBatter(g).id === C.career.playerId;
+const myTeam = (g) => g.teams[g.career.mine];
+const mySlot = (g) => Object.entries(myTeam(g).field || {}).find(([, id]) => id === C.career.playerId)?.[0] || '';
 
-/** Sim until it's your turn to hit (or the game ends). */
+/** Maybe queue an in-game card at this trigger. Returns true when one is queued. */
+function rollIngame(g, trigger, vars = {}, ctx = {}) {
+  if (g.career.evDone || g.career.queue) return false;
+  const list = eligibleEvents(CAREER_EVENTS, C.career, { phase: 'ingame', trigger, ...ctx });
+  if (!list.length || Math.random() > (EVENT_ODDS.ingame[trigger] || 0)) return false;
+  const ev = pickEvent(list);
+  g.career.queue = { id: ev.id, vars: { team: C.career.teamName, ...vars }, ctx };
+  g.career.evDone = true;
+  return true;
+}
+
+/** Sim until it's your turn to hit, an in-game card comes up, or the game ends. */
 function simToMe(g) {
   let guard = 0;
-  while (!g.over && !myTurn(g) && guard < 600) { autoPA(g); guard += 1; }
+  while (!g.over && !myTurn(g) && !g.career.queue && guard < 600) {
+    guard += 1;
+    if (g.career.late && g.inning >= 2) {
+      myTeam(g).lineup.push(C.career.playerId);
+      g.career.late = false;
+      continue;
+    }
+    const batting = g.half === g.career.mine;
+    const slot = batting ? '' : mySlot(g);
+    const { play } = autoPA(g);
+    if (batting && play.batter !== C.career.playerId) {
+      rollIngame(g, 'afterTeammateAtBat', { teammate: myTeam(g).roster[play.batter]?.name || 'A teammate' }, { teammateId: play.batter });
+    } else if (!batting && slot && play.fielder === slot) {
+      rollIngame(g, 'ballHitToYou', {}, { slot });
+    }
+  }
 }
 
 function resumeGame() {
   const g = G();
-  simToMe(g);
   show('crGame');
+  if (!g.career.queue) simToMe(g);
+  if (g.career.queue) return showIngame(g);
   if (g.over) return finishGame();
+  if (!C.career.ab && rollIngame(g, 'beforeAtBat')) return showIngame(g);
   C.career.ab = C.career.ab || { balls: COUNT.balls, strikes: COUNT.strikes, pitches: 0 };
   renderAtBat();
+}
+
+/** Show the queued in-game card, then carry on with the game. */
+function showIngame(g) {
+  const q = g.career.queue;
+  const ev = variantFor(CAREER_EVENTS.find((e) => e.id === q.id), C.career, q.ctx || {});
+  $('crGame').innerHTML = `<section class="aces-card cr-card">${scoreBar(g)}${recentPlays(g)}</section>
+    <section class="aces-card cr-card cr-event" id="crEvent"></section>`;
+  eventCard($('crEvent'), ev, q.vars, {
+    game: g,
+    ctx: q.ctx || {},
+    onDone: () => { g.career.queue = null; save(); resumeGame(); }
+  });
+}
+
+/** Take a player out of a lineup for the rest of the game (ejections). */
+function removeFromLineup(g, ti, id) {
+  const t = g.teams[ti];
+  const i = t.lineup.indexOf(id);
+  if (i < 0 || t.lineup.length <= 1) return;
+  const at = t.next % t.lineup.length;
+  t.lineup.splice(i, 1);
+  t.next = (i < at ? at - 1 : at) % t.lineup.length;
 }
 
 const halfWord = (g) => `${g.half === 0 ? 'Top' : 'Bottom'} ${g.inning}`;
@@ -341,7 +486,7 @@ function renderAtBat(message = '') {
   const g = G();
   const c = C.career;
   const pitcher = currentPitcher(g);
-  const half = swingWindowMs(c.ratings.contact, { mood: c.mood });
+  const half = swingWindowMs(currentBatter(g).ratings.contact, { mood: c.mood, timing: g.career.timing || 0 });
   const span = TIMING.flightMs * (1 - TIMING.swingFrom) + TIMING.graceMs;
   const pct = (ms) => ((ms - TIMING.flightMs * TIMING.swingFrom) / span) * 100;
   const winL = pct(TIMING.flightMs - half);
@@ -397,7 +542,10 @@ function startPitch() {
   const pitcher = currentPitcher(g);
   const p = rollPitch(pitcher.ratings.pitch);
   const to = LAND[p.land];
-  C.pitch = { ...p, to, live: true, wait: false, t0: performance.now(), raf: 0 };
+  // fx/fy: where the shadow first looks like it's headed; it slides to the real spot and sharpens as the ball drops.
+  const fx = (Math.random() - 0.5) * 44;
+  const fy = (Math.random() - 0.5) * 18;
+  C.pitch = { ...p, to, fx, fy, live: true, wait: false, t0: performance.now(), raf: 0 };
   $('crSwing').textContent = 'Swing';
   $('crMsg').textContent = '';
   $('crShadow').setAttribute('visibility', 'hidden');
@@ -435,10 +583,14 @@ function drawPitch(ms) {
   }
   ball.setAttribute('cx', x.toFixed(1));
   ball.setAttribute('cy', y.toFixed(1));
-  if (t > 0.55) {
+  if (t > 0.45) {
+    // Fuzzy at first, sharp by the time it's almost there: close pitches stay a judgment call.
+    const u = Math.max(0, Math.min(1, (0.92 - t) / 0.47));   // 1 = fuzzy, 0 = sharp
     const sh = $('crShadow');
-    sh.setAttribute('cx', pc.to.x);
-    sh.setAttribute('cy', pc.to.y);
+    sh.setAttribute('cx', (pc.to.x + pc.fx * u).toFixed(1));
+    sh.setAttribute('cy', (pc.to.y + pc.fy * u).toFixed(1));
+    sh.setAttribute('r', (6 + 16 * u).toFixed(1));
+    sh.style.opacity = (0.3 - 0.22 * u).toFixed(2);
     sh.setAttribute('visibility', 'visible');
   }
   const span = TIMING.flightMs * (1 - TIMING.swingFrom) + TIMING.graceMs;
@@ -457,7 +609,8 @@ function swing() {
   pc.live = false;
   cancelAnimationFrame(pc.raf);
   if (ms < TIMING.flightMs * TIMING.swingFrom) return callPitch('strike', 'Way out in front. Swing and a miss.');
-  const half = swingWindowMs(C.career.ratings.contact, { mood: C.career.mood });
+  const g0 = G();
+  const half = swingWindowMs(currentBatter(g0).ratings.contact, { mood: C.career.mood, timing: g0.career.timing || 0 });
   const res = judgeSwing(ms - TIMING.flightMs, half);
   if (res.kind === 'whiff') return callPitch('strike', `Swing and a miss, ${res.when}.`);
   if (res.kind === 'foul') return callPitch('foul', `Fouled it off, a little ${res.when}.`);
@@ -499,6 +652,7 @@ function finishPA(odds, lead = '') {
   const entry = g.log[g.log.length - 1];
   g.career.seen = g.log.length;
   C.career.ab = null;
+  if (play.kind === 'K' && !g.over) rollIngame(g, 'afterYourStrikeout');
   save();
   $('crMsg').innerHTML = `${lead ? `${esc(lead)} ` : ''}<strong>${esc(entry?.text || '')}</strong>`;
   const btn = $('crSwing');
@@ -525,6 +679,11 @@ function finishGame() {
   c.season = addLine(c.season, box);
   c.career = addLine(c.career, box);
   c.points += pts;
+  afterGame(c);   // boosts tick down, mood drifts back, training session ready
+  if (Math.random() < EVENT_ODDS.between) {
+    const ev = pickEvent(eligibleEvents(CAREER_EVENTS, c, { phase: 'between' }));
+    if (ev) c.pending = { id: ev.id, vars: { team: c.teamName } };
+  }
   c.game = null;
   c.ab = null;
   save();
@@ -539,11 +698,228 @@ function finishGame() {
         <div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div>
         <div class="cr-tile"><b>${recText(c.record)}</b><span>${esc(c.teamName)}</span></div>
       </div>
+      ${g.career.ejected ? '<p class="cr-muted">You watched the rest from the parking lot.</p>' : ''}
       ${recap}
-      <button type="button" class="aces-btn is-primary cr-wide" id="crBack">Back to career</button>
+      ${c.pending ? '<p class="cr-note">Something happened after the game...</p>' : ''}
+      <button type="button" class="aces-btn is-primary cr-wide" id="crBack">${c.pending ? 'See what happened' : 'Back to career'}</button>
     </section>`;
   $('crBack').addEventListener('click', renderHub);
   show('crGame');
+}
+
+// ---------------------------------------------------------------------------
+// Event cards
+// ---------------------------------------------------------------------------
+
+function effectsText(eff = {}, inGame = false) {
+  const out = [];
+  if (eff.points) out.push(`${eff.points > 0 ? '+' : ''}${eff.points} point${Math.abs(eff.points) === 1 ? '' : 's'}`);
+  if (eff.mood) out.push(`Mood ${eff.mood > 0 ? '+' : ''}${eff.mood}`);
+  for (const t of eff.temp || []) {
+    const name = TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat;
+    const when = t.games === 0 ? (inGame ? 'the rest of this game' : 'next game') : `${t.games} game${t.games === 1 ? '' : 's'}`;
+    out.push(`${name} ${t.amount > 0 ? '+' : ''}${t.amount} for ${when}`);
+  }
+  if (eff.skipTraining) out.push(`Lose ${eff.skipTraining} training session${eff.skipTraining === 1 ? '' : 's'}`);
+  return out;
+}
+
+/** Show an event card in el; after a choice, show what happened and a Continue button. */
+function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
+  if (!ev) { onDone(); return; }
+  el.innerHTML = `<p class="cr-kicker">${game ? 'During the game' : 'Between games'}</p>
+    <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
+    <p>${esc(fillText(ev.text, vars))}</p>
+    <div class="cr-choices">${ev.choices.map((ch, i) => `<button type="button" class="aces-btn" data-choice="${i}">${esc(fillText(ch.label, vars))}</button>`).join('')}</div>`;
+  el.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => {
+    const ch = ev.choices[Number(b.dataset.choice)];
+    const c = C.career;
+    const { special, nowTemps } = applyEffects(c, ch.effects || {}, { inGame: !!game });
+    markSeen(c, ev.id);
+    const notes = [runSpecial(ev.special, { game, ctx }), runSpecial(special, { game, ctx })].filter(Boolean);
+    if (game) nowTemps.forEach((t) => applyNow(game, t));
+    const fx = effectsText(ch.effects, !!game);
+    el.innerHTML = `<p class="cr-kicker">${game ? 'During the game' : 'Between games'}</p>
+      <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
+      <p><strong>${esc(fillText(ch.label, vars))}.</strong> ${esc(fillText(ch.result, vars))}</p>
+      ${notes.map((n) => `<p class="cr-note">${esc(n)}</p>`).join('')}
+      ${fx.length ? `<div class="cr-chips">${fx.map((f) => `<span class="cr-chip">${esc(f)}</span>`).join('')}</div>` : ''}
+      <button type="button" class="aces-btn is-primary cr-wide" data-continue>Continue</button>`;
+    el.querySelector('[data-continue]').addEventListener('click', onDone);
+    save();
+  }));
+}
+
+/** A boost that lasts the rest of this game. */
+function applyNow(g, t) {
+  if (t.stat === 'timing') { g.career.timing = (g.career.timing || 0) + t.amount; return; }
+  const r = myTeam(g).roster[C.career.playerId]?.ratings;
+  if (r && r[t.stat] != null) r[t.stat] = Math.max(20, Math.min(80, r[t.stat] + t.amount));
+}
+
+/** Carry out an event's special hook. Returns a line to show, or ''. */
+function runSpecial(name, { game = null, ctx = {} } = {}) {
+  const c = C.career;
+  const ejectMe = () => {
+    game.career.ejected = true;
+    removeFromLineup(game, game.career.mine, c.playerId);
+    c.temps = [...(c.temps || []), { stat: 'timing', amount: -1, games: 3 }];
+  };
+  switch (name) {
+    case 'captain':
+      c.captain = true;
+      return 'You can now set your own spot in the batting order on your career page.';
+    case 'forfeitWin': {
+      const last = [...c.schedule].reverse().find((x) => x.res && !x.res.forfeit && x.res.us < x.res.them);
+      if (!last) return 'There was no loss to flip. The protest just made you feel better.';
+      last.res.forfeit = true;
+      c.record.l -= 1;
+      c.record.w += 1;
+      return `The ${last.res.us}-${last.res.them} loss ${last.home ? 'vs' : 'at'} ${capWords(last.opp)} is now a forfeit win.`;
+    }
+    case 'missFirstAtBat':
+      c.lateNext = true;
+      return 'You\'ll miss the 1st inning of your next game.';
+    case 'umpFavor':
+      c.temps = [...(c.temps || []), { stat: 'timing', amount: 1, games: 3 }];
+      return 'The umps like you: a little extra timing for 3 games.';
+    case 'umpGrudge':
+      c.temps = [...(c.temps || []), { stat: 'timing', amount: -1, games: 3 }];
+      return 'The umps remember you: a little less timing for 3 games.';
+    case 'ejectTeammate':
+      if (game && ctx.teammateId) removeFromLineup(game, game.career.mine, ctx.teammateId);
+      return 'He\'s out of the lineup for the rest of the game.';
+    case 'ejectBoth':
+      if (game) { if (ctx.teammateId) removeFromLineup(game, game.career.mine, ctx.teammateId); ejectMe(); }
+      return 'You\'re both done for the day. The rest of the game sims without you, and the umps will remember this for 3 games.';
+    case 'ejectSelf':
+      if (game) ejectMe();
+      return 'You\'re done for the day. The rest of the game sims without you, and the umps will remember this for 3 games.';
+    default:
+      return '';   // offseason hooks (redraft, aceys, draft...) come with the offseason
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Training drills
+// ---------------------------------------------------------------------------
+
+function drillShell(k, body) {
+  const d = DRILLS[k];
+  $('crGame').innerHTML = `<section class="aces-card cr-card">
+    <p class="cr-kicker">Training · ${esc(RATING_LABELS[d.stat])} drill</p>
+    <h2 class="aces-card-title">${esc(d.label)}</h2>
+    <p class="cr-muted">${esc(d.blurb)}</p>
+    ${body}
+  </section>`;
+  show('crGame');
+}
+
+async function finishDrill(k, score, detail) {
+  const c = C.career;
+  const pts = drillPoints(score);
+  c.points += pts;
+  c.trainReady = false;
+  await save();
+  drillShell(k, `<p class="cr-msg"><strong>${esc(detail)}</strong></p>
+    <div class="cr-tiles is-two"><div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div><div class="cr-tile"><b>${c.points}</b><span>Points to spend</span></div></div>
+    <button type="button" class="aces-btn is-primary cr-wide" id="crBack">Back to career</button>`);
+  $('crBack').addEventListener('click', renderHub);
+}
+
+function startDrill(k) {
+  if (!C.career.trainReady) return;
+  if (k === 'bases') return drillBases();
+  const reps = k === 'cage' ? 5 : 3;
+  const ms = k === 'cage' ? 1100 : 900;
+  const WIN = [42, 58];
+  let rep = 0;
+  let total = 0;
+  let t0 = 0;
+  let raf = 0;
+  let live = false;
+  drillShell(k, `
+    <div class="cr-meter is-drill" aria-hidden="true">
+      ${k === 'cage' ? `<div class="cr-barrel" style="left:${WIN[0]}%;width:${WIN[1] - WIN[0]}%"></div>` : '<div class="cr-power"></div>'}
+      <div class="cr-needle" id="crNeedle" style="left:0%"></div>
+    </div>
+    <p class="cr-msg" id="crMsg" aria-live="polite">Rep 1 of ${reps}</p>
+    <button type="button" class="aces-btn is-primary cr-swing" id="crSwing">Go</button>`);
+  const pos = (now) => {
+    const e = now - t0;
+    return k === 'cage' ? Math.min(100, (e / ms) * 100) : ((1 - Math.cos((2 * Math.PI * e) / ms)) / 2) * 100;
+  };
+  const frame = (now) => {
+    if (!live) return;
+    const p = pos(now);
+    $('crNeedle').style.left = `${p}%`;
+    if (k === 'cage' && p >= 100) return stopRep(100);
+    raf = requestAnimationFrame(frame);
+  };
+  const stopRep = (p) => {
+    live = false;
+    cancelAnimationFrame(raf);
+    rep += 1;
+    let line;
+    if (k === 'cage') {
+      const hit = p >= WIN[0] && p <= WIN[1];
+      total += hit ? 1 : 0;
+      line = hit ? 'Squared it up.' : p < WIN[0] ? 'Early.' : 'Late.';
+    } else {
+      const grade = p >= 92 ? 1 : p >= 80 ? 0.7 : p >= 60 ? 0.4 : 0;
+      total += grade;
+      line = `${Math.round(p)}% power. ${grade === 1 ? 'Crushed it.' : grade >= 0.7 ? 'Solid.' : grade > 0 ? 'Meh.' : 'Topped it.'}`;
+    }
+    if (rep >= reps) {
+      const score = total / reps;
+      const detail = k === 'cage' ? `${total} of ${reps} squared up.` : `Average swing: ${Math.round(score * 100)}% of a perfect rep.`;
+      setTimeout(() => finishDrill(k, score, detail), 700);
+      $('crMsg').textContent = line;
+      $('crSwing').disabled = true;
+      return;
+    }
+    $('crMsg').textContent = `${line} Rep ${rep + 1} of ${reps}.`;
+    $('crSwing').textContent = 'Go';
+  };
+  $('crSwing').addEventListener('click', () => {
+    if (live) return stopRep(pos(performance.now()));
+    t0 = performance.now();
+    live = true;
+    $('crSwing').textContent = k === 'cage' ? 'Swing' : 'Stop';
+    raf = requestAnimationFrame(frame);
+  });
+}
+
+function drillBases() {
+  const SECS = 5;
+  const GOAL = 36;
+  let taps = 0;
+  let t0 = 0;
+  let timer = 0;
+  drillShell('bases', `
+    <p class="cr-count" id="crTaps">0</p>
+    <p class="cr-msg" id="crMsg" aria-live="polite">Tap Go, then tap as fast as you can.</p>
+    <button type="button" class="aces-btn is-primary cr-swing" id="crSwing">Go</button>`);
+  $('crSwing').addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    if (!t0) {
+      t0 = performance.now();
+      $('crSwing').textContent = 'Tap! Tap! Tap!';
+      timer = setInterval(() => {
+        const left = SECS - (performance.now() - t0) / 1000;
+        if (left <= 0) {
+          clearInterval(timer);
+          $('crSwing').disabled = true;
+          finishDrill('bases', Math.min(1, taps / GOAL), `${taps} taps in ${SECS} seconds.`);
+          return;
+        }
+        $('crMsg').textContent = `${left.toFixed(1)} seconds left`;
+      }, 100);
+      return;
+    }
+    taps += 1;
+    $('crTaps').textContent = String(taps);
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -579,6 +955,12 @@ if (!user) {
   } else {
     C.pool.league = C.pool.league?.est ? C.pool.league : reviveLeague(C.pool.league);
     C.byId = new Map(C.pool.players.map((p) => [p.id, p]));
+    if (C.career) {
+      const c = C.career;
+      c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0;
+      c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
+      if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
+    }
     if (C.career && !C.byId.has(C.career.playerId)) {
       showToast('Your career player isn\'t on this season\'s rosters, so a new career is needed.', 'info');
       C.career = null;

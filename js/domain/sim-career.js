@@ -139,10 +139,134 @@ export function addLine(total, box) {
   return out;
 }
 
-/** Training points for a game: 1 for playing, 1 for a win, 1 a hit, 1 more an extra-base hit. */
+/** Training points for a game: 1 for playing, +1 a win, +1 a multi-hit game, +1 an extra-base hit, +1 a homer. */
 export function gamePoints(box, won) {
   const xbh = (box?.d || 0) + (box?.t || 0) + (box?.hr || 0);
-  return 1 + (won ? 1 : 0) + (box?.h || 0) + xbh;
+  return 1 + (won ? 1 : 0) + ((box?.h || 0) >= 2 ? 1 : 0) + (xbh ? 1 : 0) + (box?.hr ? 1 : 0);
+}
+
+// ---------------------------------------------------------------------------
+// Training: one session between games, points to raise ratings
+// ---------------------------------------------------------------------------
+
+export const DRILLS = Object.freeze({
+  cage: { label: 'Cage work', blurb: 'Five pitches. Stop the needle in the green for each one.', stat: 'contact' },
+  tee: { label: 'Tee work', blurb: 'Three swings. Stop the power meter as close to full as you can.', stat: 'power' },
+  bases: { label: 'Baserunning', blurb: 'Tap as fast as you can for five seconds.', stat: 'speed' }
+});
+
+/** Points from a drill score (0-1). */
+export const drillPoints = (score) => (score >= 0.9 ? 3 : score >= 0.6 ? 2 : score >= 0.3 ? 1 : 0);
+
+/** Cost to raise a rating by one from r. Climbs as the rating does; 80 is the max. */
+export function ratingCost(r) {
+  const v = Math.round(Number(r) || 50);
+  if (v >= SCALE.MAX) return null;
+  return v < 45 ? 2 : v < 55 ? 3 : v < 65 ? 5 : v < 75 ? 8 : 12;
+}
+
+/** Ratings the career player can train (pitching only if he can pitch). */
+export const trainable = (pos) => ['contact', 'power', 'speed', 'range', 'arm', ...(pos?.slots?.includes('P') && !pos.wild ? ['pitch'] : [])];
+
+// ---------------------------------------------------------------------------
+// Mood and temporary boosts
+// ---------------------------------------------------------------------------
+
+export const clampMood = (m) => clamp(Math.round(m), -2, 2);
+
+/** Ratings with this game's boosts applied (timing boosts are returned apart). */
+export function effectiveRatings(ratings, temps = []) {
+  const out = { ...ratings };
+  let timing = 0;
+  for (const t of temps) {
+    if (t.stat === 'timing') timing += t.amount;
+    else if (out[t.stat] != null) out[t.stat] = clamp(out[t.stat] + t.amount, SCALE.MIN, SCALE.MAX);
+  }
+  return { ratings: out, timing };
+}
+
+/** After a game: boosts tick down, mood drifts one step back toward even. */
+export function afterGame(c) {
+  c.temps = (c.temps || []).map((t) => ({ ...t, games: t.games - 1 })).filter((t) => t.games > 0);
+  c.mood = c.mood > 0 ? c.mood - 1 : c.mood < 0 ? c.mood + 1 : 0;
+  if (c.skip > 0) { c.skip -= 1; c.trainReady = false; } else c.trainReady = true;
+}
+
+// ---------------------------------------------------------------------------
+// Event cards (js/data/sim-career-events.js)
+// ---------------------------------------------------------------------------
+
+// Chance of a card. In-game: at each trigger point, one in-game card a game at most
+// (teammate at-bats come up ~25 times a game, so that one is small).
+export const EVENT_ODDS = Object.freeze({
+  between: 0.35,
+  ingame: Object.freeze({ beforeAtBat: 0.05, afterTeammateAtBat: 0.008, ballHitToYou: 0.03, afterYourStrikeout: 0.3 })
+});
+
+function matches(c, when = {}, ctx = {}) {
+  const team = String(c.team).toLowerCase();
+  if (when.onTeam && team !== when.onTeam.toLowerCase()) return false;
+  if (when.notOnTeam && team === when.notOnTeam.toLowerCase()) return false;
+  if (when.requiresFlag && !c.flags?.[when.requiresFlag]) return false;
+  if (when.position === 'OF' && !/F$/.test(ctx.slot || '')) return false;
+  if (when.rolled && !(ctx.rolled || []).includes(when.rolled)) return false;
+  if (when.teamFinish && when.teamFinish !== ctx.teamFinish) return false;
+  return true;
+}
+
+/** The variant to show (or the event itself when it has none), or null. */
+export function variantFor(ev, c, ctx = {}) {
+  if (!ev.variants) return ev;
+  const v = ev.variants.find((x) => !x.when || matches(c, x.when, ctx));
+  return v ? { ...ev, ...v, variants: undefined } : null;
+}
+
+/** Events that could fire right now. */
+export function eligibleEvents(events, c, { phase, trigger = null, step = null, ...ctx } = {}) {
+  return events.filter((ev) => ev.phase === phase
+    && (!trigger || ev.trigger === trigger)
+    && (!step || ev.step === step)
+    && !(ev.oncePerCareer && (c.seen || []).includes(ev.id))
+    && matches(c, ev, ctx)
+    && variantFor(ev, c, ctx));
+}
+
+/** One event by weight, or null. */
+export function pickEvent(list, random = Math.random) {
+  const total = list.reduce((s, e) => s + (e.weight ?? 1), 0);
+  if (!total) return null;
+  let r = random() * total;
+  for (const e of list) { r -= e.weight ?? 1; if (r <= 0) return e; }
+  return list[list.length - 1];
+}
+
+/** Fill {team}, {teammate}, {accused}, {expansion}. */
+export const fillText = (text, vars = {}) => String(text || '').replace(/\{(\w+)\}/g, (m, k) => (vars[k] != null ? vars[k] : m));
+
+/**
+ * Apply a choice's effects to the career. Pure on the career object; returns
+ * the special hook (if any) for the page to carry out.
+ * ctx.inGame: temps with games: 0 apply to the game in progress (returned as nowTemps).
+ */
+export function applyEffects(c, eff = {}, { inGame = false } = {}) {
+  const nowTemps = [];
+  if (eff.points) c.points = Math.max(0, (c.points || 0) + eff.points);
+  if (eff.mood) c.mood = clampMood((c.mood || 0) + eff.mood);
+  for (const t of eff.temp || []) {
+    if (t.games === 0) { if (inGame) nowTemps.push(t); }
+    else c.temps = [...(c.temps || []), { ...t }];
+  }
+  if (eff.skipTraining) {
+    c.skip = (c.skip || 0) + eff.skipTraining;
+    if (c.trainReady) { c.trainReady = false; c.skip -= 1; }
+  }
+  if (eff.setFlag) c.flags = { ...(c.flags || {}), [eff.setFlag]: true };
+  return { special: eff.special || null, nowTemps };
+}
+
+/** Mark an event as seen (for oncePerCareer). */
+export function markSeen(c, id) {
+  c.seen = [...new Set([...(c.seen || []), id])];
 }
 
 /** A brand-new career. player: a pool player; team: team key (lowercase). */
@@ -167,6 +291,12 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     mood: 0,
     temps: [],
     flags: {},
+    seen: [],                // event ids already shown (oncePerCareer)
+    trainReady: true,        // one training session between games
+    skip: 0,                 // training sessions lost to events
+    captain: false,          // named captain: picks his own batting spot
+    batSpot: 0,              // 0 = the computer decides
+    lateNext: false,         // misses his first at-bat next game (500 unread)
     game: null,              // a game in progress (engine state)
     ab: null,                // the at-bat in progress: { balls, strikes }
     seed: Math.floor(random() * 1e9),
