@@ -221,6 +221,20 @@ export function variantFor(ev, c, ctx = {}) {
   return v ? { ...ev, ...v, variants: undefined } : null;
 }
 
+/** For events with several texts: the indexes that fit this play (ctx.kind). */
+export function textOptions(ev, ctx = {}) {
+  return (ev.texts || []).map((t, i) => (!t.kinds || t.kinds.includes(ctx.kind) ? i : -1)).filter((i) => i >= 0);
+}
+
+/** Pick one of an event's texts that fits; -1 when the event has none. */
+export function pickText(ev, ctx = {}, random = Math.random) {
+  const opts = textOptions(ev, ctx);
+  return opts.length ? opts[Math.floor(random() * opts.length)] : -1;
+}
+
+/** The text to show: the picked one of several, or the event's own. */
+export const eventText = (ev, idx) => (ev.texts ? ev.texts[idx]?.text || ev.texts[0].text : ev.text);
+
 /** Events that could fire right now. */
 export function eligibleEvents(events, c, { phase, trigger = null, step = null, ...ctx } = {}) {
   return events.filter((ev) => ev.phase === phase
@@ -228,6 +242,7 @@ export function eligibleEvents(events, c, { phase, trigger = null, step = null, 
     && (!step || ev.step === step)
     && !(ev.oncePerCareer && (c.seen || []).includes(ev.id))
     && matches(c, ev, ctx)
+    && (!ev.texts || textOptions(ev, ctx).length > 0)
     && variantFor(ev, c, ctx));
 }
 

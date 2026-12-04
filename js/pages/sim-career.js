@@ -25,7 +25,7 @@ import {
   CALENDAR, calendarStop, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillPoints, ratingCost, trainable, effectiveRatings, afterGame,
-  EVENT_ODDS, eligibleEvents, variantFor, pickEvent, fillText, applyEffects, markSeen
+  EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen
 } from '../domain/sim-career.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
 import { confirmModal } from '../ui/modal.js';
@@ -394,7 +394,7 @@ function rollIngame(g, trigger, vars = {}, ctx = {}) {
   const list = eligibleEvents(CAREER_EVENTS, C.career, { phase: 'ingame', trigger, ...ctx });
   if (!list.length || Math.random() > (EVENT_ODDS.ingame[trigger] || 0)) return false;
   const ev = pickEvent(list);
-  g.career.queue = { id: ev.id, vars: { team: C.career.teamName, ...vars }, ctx };
+  g.career.queue = { id: ev.id, vars: { team: C.career.teamName, ...vars, _t: pickText(ev, ctx) }, ctx };
   g.career.evDone = true;
   return true;
 }
@@ -413,7 +413,7 @@ function simToMe(g) {
     const slot = batting ? '' : mySlot(g);
     const { play } = autoPA(g);
     if (batting && play.batter !== C.career.playerId) {
-      rollIngame(g, 'afterTeammateAtBat', { teammate: myTeam(g).roster[play.batter]?.name || 'A teammate' }, { teammateId: play.batter });
+      rollIngame(g, 'afterTeammateAtBat', { teammate: myTeam(g).roster[play.batter]?.name || 'A teammate' }, { teammateId: play.batter, kind: play.kind });
     } else if (!batting && slot && play.fielder === slot) {
       rollIngame(g, 'ballHitToYou', {}, { slot });
     }
@@ -652,7 +652,7 @@ function finishPA(odds, lead = '') {
   const entry = g.log[g.log.length - 1];
   g.career.seen = g.log.length;
   C.career.ab = null;
-  if (play.kind === 'K' && !g.over) rollIngame(g, 'afterYourStrikeout');
+  if (play.kind === 'K' && !g.over) rollIngame(g, 'afterYourStrikeout', {}, { kind: 'K' });
   save();
   $('crMsg').innerHTML = `${lead ? `${esc(lead)} ` : ''}<strong>${esc(entry?.text || '')}</strong>`;
   const btn = $('crSwing');
@@ -682,7 +682,7 @@ function finishGame() {
   afterGame(c);   // boosts tick down, mood drifts back, training session ready
   if (Math.random() < EVENT_ODDS.between) {
     const ev = pickEvent(eligibleEvents(CAREER_EVENTS, c, { phase: 'between' }));
-    if (ev) c.pending = { id: ev.id, vars: { team: c.teamName } };
+    if (ev) c.pending = { id: ev.id, vars: { team: c.teamName, _t: pickText(ev) } };
   }
   c.game = null;
   c.ab = null;
@@ -729,7 +729,7 @@ function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
   if (!ev) { onDone(); return; }
   el.innerHTML = `<p class="cr-kicker">${game ? 'During the game' : 'Between games'}</p>
     <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
-    <p>${esc(fillText(ev.text, vars))}</p>
+    <p>${esc(fillText(eventText(ev, vars._t), vars))}</p>
     <div class="cr-choices">${ev.choices.map((ch, i) => `<button type="button" class="aces-btn" data-choice="${i}">${esc(fillText(ch.label, vars))}</button>`).join('')}</div>`;
   el.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => {
     const ch = ev.choices[Number(b.dataset.choice)];

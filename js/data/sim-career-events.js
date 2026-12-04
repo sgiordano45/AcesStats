@@ -14,6 +14,8 @@
 //
 // variants: checked top to bottom, first whose `when` matches is used;
 //   a variant with no `when` is the fallback.
+// texts: instead of one text, a few to pick from at random. Each can list the
+//   play kinds it fits (kinds: ['K'], etc.); the event only fires when one fits.
 //
 // effects (all optional):
 //   points: n                          training points (+/-)
@@ -329,7 +331,9 @@ export const CAREER_EVENTS = [
     phase: 'ingame',
     trigger: 'afterTeammateAtBat',
     title: 'He Bunted.',
-    text: '{teammate} squared around and bunted. In a men\'s softball game. Both dugouts are silent.',
+    texts: [
+      { kinds: ['GO', 'FC', 'DP', '1B', 'E'], text: '{teammate} squared around and bunted. In a men\'s softball game. Both dugouts are silent.' }
+    ],
     choices: [
       { label: 'Slow clap', result: 'The other team starts clapping too. He will never live this down.', effects: { mood: 1 } },
       { label: 'Silent treatment', result: 'He knows what he did.', effects: { temp: [{ stat: 'power', amount: 5, games: 0 }] } }
@@ -342,7 +346,11 @@ export const CAREER_EVENTS = [
     trigger: 'afterTeammateAtBat',
     weight: 0.7,
     title: 'Tossed!',
-    text: '{teammate} did not love that strike call. Words were exchanged. Then more words. He has been ejected.',
+    texts: [
+      { kinds: ['K'], text: '{teammate} did not love that strike call. Words were exchanged. Then more words. He has been ejected.' },
+      { kinds: ['K'], text: '{teammate} is sure strike three was a flat pitch, or way too high, depending on when you ask. The ump disagrees. Loudly. He has been ejected.' },
+      { kinds: ['GO', 'FC', 'DP'], text: '{teammate} was called out on a bang-bang play at the bag. Safe by a mile, according to him. The ump has heard enough. He has been ejected.' }
+    ],
     choices: [
       { label: 'Pull him back to the dugout', result: 'Cooler heads prevail. You are down a bat for the rest of the game.', effects: { points: 1, special: 'ejectTeammate' } },
       { label: 'Get in the ump\'s face too', result: 'Now you are both tossed. Worth it? The dugout thinks so.', effects: { mood: 1, special: 'ejectBoth' } }
@@ -355,7 +363,11 @@ export const CAREER_EVENTS = [
     trigger: 'afterYourStrikeout',
     weight: 0.5,
     title: 'Strike Three?!',
-    text: 'The ump just rang you up on a pitch that landed behind the plate. Allegedly.',
+    texts: [
+      { text: 'The ump just rang you up on a pitch that landed behind the plate. Allegedly.' },
+      { text: 'Strike three on a pitch with no arc at all. That was flat. Everyone saw it was flat. The ump did not see it was flat.' },
+      { text: 'Strike three on a pitch that came down from orbit. Way over the height limit, and the ump called it anyway.' }
+    ],
     choices: [
       { label: 'Walk away', result: 'You bite your tongue. It stings for an inning.', effects: { mood: -1 } },
       { label: 'Let him have it', result: 'You are ejected. Your speech will be quoted in the group chat for years.', effects: { mood: 1, special: 'ejectSelf' } }
