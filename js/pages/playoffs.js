@@ -703,10 +703,12 @@ async function actSync() {
 }
 
 async function actShare() {
+  try { await document.fonts?.load('400 40px "Bebas Neue"'); } catch { /* fallback font */ }
   const canvas = drawBracket(S.data, {
     team: (slot) => team(slot),
     title: `${S.label} Playoffs`,
-    subtitle: projected() ? 'Projected bracket' : 'Official bracket'
+    subtitle: projected() ? 'Projected bracket' : 'Official bracket',
+    status: seriesStatus
   });
   await openShare(canvas, `aces-${S.sid}-playoffs.png`);
 }
