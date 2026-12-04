@@ -24,7 +24,7 @@ import { bestNine, showUp, rotationPlan, fieldSlots } from '../domain/sim-teams.
 import {
   CALENDAR, calendarStop, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
-  DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, trainable, effectiveRatings, afterGame,
+  DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, effectiveRatings, afterGame,
   EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
   CHAIN_ODDS, advanceChain, resetEndedChains
 } from '../domain/sim-career.js';
@@ -98,14 +98,20 @@ function statusChips(c) {
   return chips.length ? `<div class="cr-chips">${chips.join('')}</div>` : '';
 }
 
+function skillPool(c) {
+  const pools = Object.values(DRILLS).map((d) => d.stat).filter((k) => RATING_ABBR[k] && c.skillPts?.[k]);
+  if (!pools.length) return '';
+  return `<p class="cr-pools">Drill points: ${pools.map((k) => `<span class="cr-chip">${esc(RATING_ABBR[k])} ${c.skillPts[k]}</span>`).join(' ')}</p>`;
+}
+
 function trainTiles(c) {
   const base = C.byId.get(c.playerId);
   const keys = trainable(base?.pos);
   return `<div class="cr-tiles${keys.length > 5 ? ' is-six' : ''}">${keys.map((k) => {
-    const cost = ratingCost(c.ratings[k]);
-    const can = cost !== null && c.points >= cost;
+    const pay = payFor(c, k);
+    const how = pay ? `${pay.cost} points${pay.fromSkill ? ` (${pay.fromSkill} from ${RATING_ABBR[k]} drill points)` : ''}` : '';
     return `<div class="cr-tile" data-band="${band(c.ratings[k])}"><b>${Math.round(c.ratings[k])}</b><span>${esc(RATING_ABBR[k])}</span>
-      <button type="button" class="cr-raise" data-raise="${k}"${can ? '' : ' disabled'} aria-label="Raise ${esc(RATING_LABELS[k])}${cost ? ` for ${cost} points` : ''}">${cost === null ? 'Max' : `+1 · ${cost}`}</button></div>`;
+      <button type="button" class="cr-raise" data-raise="${k}"${pay?.ok ? '' : ' disabled'} title="${esc(how)}" aria-label="Raise ${esc(RATING_LABELS[k])}${how ? ` for ${esc(how)}` : ''}">${pay ? `+1 · ${pay.cost}` : 'Max'}</button></div>`;
   }).join('')}</div>`;
 }
 
@@ -124,7 +130,7 @@ function trainingCard(c) {
       <p class="cr-muted">${c.skip > 0 ? 'Your next session got eaten up. ' : ''}You get one session between games. Play your next game to train again.</p></section>`;
   }
   return `<section class="aces-card cr-card"><h3 class="cr-h3">Training · 1 session ready</h3>
-    <p class="cr-muted cr-small">Pick one. The skill drills earn up to 3 points; team bonding raises team vibes instead.</p>
+    <p class="cr-muted cr-small">Pick one. Each skill drill earns up to 3 points for that skill only; team bonding raises team vibes instead.</p>
     <div class="cr-drills">${Object.entries(DRILLS).map(([k, d]) => (k === c.lastDrill
       ? `<button type="button" class="aces-btn cr-drill" disabled><strong>${esc(d.label)}</strong><span>You did this one last time. Mix it up.</span></button>`
       : `<button type="button" class="aces-btn cr-drill" data-drill="${k}"><strong>${esc(d.label)}</strong><span>${esc(d.blurb)}</span></button>`)).join('')}</div>
@@ -133,9 +139,10 @@ function trainingCard(c) {
 
 async function raise(k) {
   const c = C.career;
-  const cost = ratingCost(c.ratings[k]);
-  if (cost === null || c.points < cost) return;
-  c.points -= cost;
+  const pay = payFor(c, k);
+  if (!pay?.ok) return;
+  if (pay.fromSkill) c.skillPts = { ...c.skillPts, [k]: (c.skillPts[k] || 0) - pay.fromSkill };
+  c.points -= pay.fromGeneral;
   c.ratings[k] = Math.round(c.ratings[k]) + 1;
   await save();
   renderHub();
@@ -265,12 +272,13 @@ function renderHub() {
           <h2 class="aces-card-title">${esc(c.playerName)} · ${swatch(c.team)}${esc(c.teamName)}</h2>
           <p class="cr-muted">Year ${c.year} · ${esc(st.label)}${st.kind === 'season' ? ` · Game ${Math.min(played.length + 1, c.schedule.length)} of ${c.schedule.length} · ${esc(c.teamName)} ${recText(c.record)}` : ''}</p>
         </div>
-        <span class="cr-points" title="Training points">${c.points} pts</span>
+        <span class="cr-points" title="General points: spend on any rating">${c.points} pts</span>
       </div>
       ${c.mascot ? `<div class="cr-mascot-row"><canvas class="cr-mascot" id="crMascotHub" width="80" height="80" aria-label="${esc(MASCOTS[c.mascot]?.name || '')}, the team mascot"></canvas><span><strong>${esc(MASCOTS[c.mascot]?.name || '')}</strong><br><span class="cr-muted cr-small">Team mascot. Dances when you get a hit.</span></span></div>` : ''}
       ${statusChips(c)}
       ${trainTiles(c)}
-      <p class="cr-muted cr-small">Spend points to raise a rating. Each point costs more the higher the rating, up to 80.</p>
+      ${skillPool(c)}
+      <p class="cr-muted cr-small">Game points (${c.points}) raise any rating. Drill points only raise their own skill and get used first. Each +1 costs more the higher the rating, up to 80.</p>
       ${c.captain ? captainPicker(c) : ''}
     </section>
     ${main}
@@ -873,9 +881,11 @@ async function finishDrill(k, score, detail) {
     if (gain) c.vibesClock = 0;
     tiles = `<div class="cr-tile"><b>${gain ? `+${c.vibes - before}` : '0'}</b><span>Team vibes gained</span></div><div class="cr-tile"><b>${c.vibes > 0 ? '+' : ''}${c.vibes}</b><span>Team vibes now</span></div>`;
   } else {
+    // Drill points only go to the drill's own skill.
+    const stat = DRILLS[k].stat;
     const pts = drillPoints(score);
-    c.points += pts;
-    tiles = `<div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div><div class="cr-tile"><b>${c.points}</b><span>Points to spend</span></div>`;
+    c.skillPts = { ...(c.skillPts || {}), [stat]: (c.skillPts?.[stat] || 0) + pts };
+    tiles = `<div class="cr-tile"><b>+${pts}</b><span>${esc(RATING_LABELS[stat])} points</span></div><div class="cr-tile"><b>${c.skillPts[stat]}</b><span>${esc(RATING_LABELS[stat])} points to spend</span></div>`;
   }
   c.trainReady = false;
   c.lastDrill = k;   // can't run the same drill twice in a row
@@ -1068,7 +1078,7 @@ if (!user) {
     if (C.career) {
       const c = C.career;
       c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
-      c.chains ??= {}; c.vars ??= {}; c.mascot ??= '';
+      c.chains ??= {}; c.vars ??= {}; c.mascot ??= ''; c.skillPts ??= {};
       c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
       if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
     }

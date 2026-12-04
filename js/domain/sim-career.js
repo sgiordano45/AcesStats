@@ -182,6 +182,18 @@ export function drillTuning(k, rating, vibes = 0) {
 /** Points from a drill score (0-1). */
 export const drillPoints = (score) => (score >= 0.9 ? 3 : score >= 0.6 ? 2 : score >= 0.3 ? 1 : 0);
 
+/**
+ * How a +1 gets paid: that skill's drill points first, then general points.
+ * @returns {{ cost, fromSkill, fromGeneral, ok } | null}  null at the max
+ */
+export function payFor(c, k) {
+  const cost = ratingCost(c.ratings[k]);
+  if (cost === null) return null;
+  const fromSkill = Math.min(c.skillPts?.[k] || 0, cost);
+  const fromGeneral = cost - fromSkill;
+  return { cost, fromSkill, fromGeneral, ok: (c.points || 0) >= fromGeneral };
+}
+
 /** Cost to raise a rating by one from r. Climbs as the rating does; 80 is the max. */
 export function ratingCost(r) {
   const v = Math.round(Number(r) || 50);
@@ -367,7 +379,8 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     season: blankLine(),
     career: blankLine(),
     seasons: [],             // finished seasons: { year, label, team, record, line }
-    points: 0,
+    points: 0,               // general points (games, events): spend on any rating
+    skillPts: {},            // drill points, only for their own rating: { contact, power, speed }
     mood: 0,
     vibes: 0,                // team vibes (-2..+2): teammates hit a little better or worse
     vibesClock: 0,
