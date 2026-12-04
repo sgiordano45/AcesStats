@@ -180,10 +180,20 @@ async function loadTitles(rows) {
   const mine = rows.filter(r => !r.sub);
   if (!mine.length) return [];
   try {
-    const [champs, runners] = await Promise.all([getDocs(collection(db, 'champions')), getDocs(collection(db, 'runnerUps'))]);
+    // Runner-ups live on the champions docs (runnerUp); the old runnerUps
+    // collection is only a fallback for a season whose doc doesn't have one.
+    const [champs, runners] = await Promise.all([
+      getDocs(collection(db, 'champions')),
+      getDocs(collection(db, 'runnerUps')).catch(() => ({ forEach() {} }))
+    ]);
     const champ = {}, runner = {};
-    champs.forEach(d => { const v = d.data(); if (v.seasonId) champ[v.seasonId] = String(v.team || '').toLowerCase(); });
-    runners.forEach(d => { const v = d.data(); if (v.seasonId) runner[v.seasonId] = String(v.runnerUp || '').toLowerCase(); });
+    champs.forEach(d => {
+      const v = d.data();
+      if (!v.seasonId) return;
+      champ[v.seasonId] = String(v.team || '').toLowerCase();
+      if (v.runnerUp) runner[v.seasonId] = String(v.runnerUp).toLowerCase();
+    });
+    runners.forEach(d => { const v = d.data(); if (v.seasonId && !runner[v.seasonId]) runner[v.seasonId] = String(v.runnerUp || '').toLowerCase(); });
     const out = [];
     for (const r of mine) {
       if (champ[r.seasonId] && champ[r.seasonId] === r.teamKey) out.push({ type: 'champion', seasonId: r.seasonId, team: r.team });

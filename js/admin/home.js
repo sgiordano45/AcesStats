@@ -6,8 +6,8 @@
 //   requests, plus the season settings and when stats were last aggregated.
 // Site status also switches the phase (regular / playoffs / offseason) in
 // siteConfig/current, so it doesn't take a trip to the Firebase console.
-// Season results records a season's champion and runner-up (champions and
-// runnerUps collections) and can mark the season complete.
+// Season results records a season's champion and runner-up (champions
+// collection) and can mark the season complete.
 // League staff and admins only; admin-only tools are hidden from league staff.
 
 import { initPage, pageReady, siteUrl } from '../core/app.js';
@@ -197,11 +197,9 @@ async function changePhase(ctx, info, next) {
 // ---------------------------------------------------------------------------
 // Season results: champion and runner-up
 // ---------------------------------------------------------------------------
-// Saves champions/{seasonId} { seasonId, team, runnerUp, mvp } and
-// runnerUps/{seasonId} { seasonId, runnerUp }; player.js reads runner-ups only
-// from runnerUps, the other pages read runnerUp off the champion doc. When a
-// season already has a doc under another ID, that doc is updated rather than
-// adding a second one.
+// Saves champions/{seasonId} { seasonId, team, runnerUp, mvp }; the runner-up
+// lives on the champion doc. When a season already has a doc under another
+// ID, that doc is updated rather than adding a second one.
 // "Mark complete" stamps seasons/{id}.completed and switches the phase to
 // Offseason. It leaves seasons.isActive alone: Cloud Functions and older pages
 // still find the current season by it, and the Season Setup wizard turns it
@@ -210,19 +208,18 @@ async function changePhase(ctx, info, next) {
 const tidy = (s) => String(s || '').trim();
 const same = (a, b) => tidy(a).toLowerCase() === tidy(b).toLowerCase();
 
-async function findTitleDoc(col, seasonId) {
-  const own = await getDoc(doc(db, col, seasonId)).catch(() => null);
+async function findChampionDoc(seasonId) {
+  const own = await getDoc(doc(db, 'champions', seasonId)).catch(() => null);
   if (own?.exists()) return own;
-  const snap = await getDocs(query(collection(db, col), where('seasonId', '==', seasonId))).catch(() => null);
+  const snap = await getDocs(query(collection(db, 'champions'), where('seasonId', '==', seasonId))).catch(() => null);
   return snap?.docs[0] || null;
 }
 
 async function loadResults(seasonId) {
-  const [raw, seasonSnap, champ, runner] = await Promise.all([
+  const [raw, seasonSnap, champ] = await Promise.all([
     getSeasonGames(seasonId).catch((err) => { console.warn('[admin] results games unavailable', err); return []; }),
     getDoc(doc(db, 'seasons', seasonId)).catch(() => null),
-    findTitleDoc('champions', seasonId),
-    findTitleDoc('runnerUps', seasonId)
+    findChampionDoc(seasonId)
   ]);
   const season = seasonSnap?.exists() ? seasonSnap.data() : {};
 
@@ -243,15 +240,13 @@ async function loadResults(seasonId) {
   } : null;
 
   const c = champ?.data() || {};
-  const r = runner?.data() || {};
   const champion = tidy(c.team);
-  const runnerUp = tidy(c.runnerUp) || tidy(r.runnerUp);
+  const runnerUp = tidy(c.runnerUp);
   [champion, runnerUp, suggested?.champion, suggested?.runnerUp].forEach(add);
 
   return {
     teams: [...teams.values()].sort((a, b) => a.localeCompare(b)),
     champDocId: champ?.id || null,
-    runnerDocId: runner?.id || null,
     saved: !!champion,
     champion,
     runnerUp,
@@ -336,7 +331,6 @@ async function saveResults(ctx, seasonId, data) {
   const stamp = { updatedAt: new Date(), updatedBy: auth.currentUser?.uid || '' };
   try {
     await setDoc(doc(db, 'champions', data.champDocId || seasonId), { seasonId, team, runnerUp, mvp, ...stamp }, { merge: true });
-    await setDoc(doc(db, 'runnerUps', data.runnerDocId || seasonId), { seasonId, runnerUp, ...stamp }, { merge: true });
 
     if (complete) {
       await setDoc(doc(db, 'seasons', seasonId), { completed: true, completedAt: new Date() }, { merge: true });
