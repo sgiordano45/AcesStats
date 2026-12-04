@@ -24,7 +24,7 @@ import { bestNine, showUp, rotationPlan, fieldSlots } from '../domain/sim-teams.
 import {
   CALENDAR, calendarStop, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
-  DRILLS, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, trainable, effectiveRatings, afterGame,
+  DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, trainable, effectiveRatings, afterGame,
   EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
   CHAIN_ODDS, advanceChain, resetEndedChains
 } from '../domain/sim-career.js';
@@ -845,10 +845,15 @@ function runSpecial(name, { game = null, ctx = {} } = {}) {
 // Training drills
 // ---------------------------------------------------------------------------
 
+function drillLevel(k) {
+  const c = C.career;
+  return drillTuning(k, c.ratings[DRILLS[k].stat], c.vibes || 0);
+}
+
 function drillShell(k, body) {
   const d = DRILLS[k];
   $('crGame').innerHTML = `<section class="aces-card cr-card">
-    <p class="cr-kicker">Training · ${esc(d.stat === 'team' ? 'Team vibes' : `${RATING_LABELS[d.stat]} drill`)}</p>
+    <p class="cr-kicker">Training · ${esc(d.stat === 'team' ? 'Team vibes' : `${RATING_LABELS[d.stat]} drill`)} · ${esc(drillLevel(k).level)} level</p>
     <h2 class="aces-card-title">${esc(d.label)}</h2>
     <p class="cr-muted">${esc(d.blurb)}</p>
     ${body}
@@ -883,8 +888,10 @@ function startDrill(k) {
   if (k === 'bases') return drillBases();
   if (k === 'vibes') return drillVibes();
   const reps = k === 'cage' ? 5 : 3;
-  const ms = k === 'cage' ? 1100 : 900;
-  const WIN = [42, 58];
+  // Harder as the skill gets better: faster needle, smaller green.
+  const tune = drillLevel(k);
+  const ms = k === 'cage' ? tune.sweepMs : tune.periodMs;
+  const WIN = k === 'cage' ? [50 - tune.windowPct / 2, 50 + tune.windowPct / 2] : [0, 0];
   let rep = 0;
   let total = 0;
   let t0 = 0;
@@ -956,7 +963,7 @@ const CHAT_DRAMA = [
 ];
 function drillVibes() {
   const N = 8;
-  const SHOW_MS = 1300;
+  const SHOW_MS = drillLevel('vibes').showMs;   // messages go by faster when the vibes are already high
   const deck = Array.from({ length: N }, () => (Math.random() < 0.55 ? { good: true, text: CHAT_GOOD[Math.floor(Math.random() * CHAT_GOOD.length)] } : { good: false, text: CHAT_DRAMA[Math.floor(Math.random() * CHAT_DRAMA.length)] }));
   let i = -1;
   let right = 0;
@@ -992,7 +999,7 @@ function drillVibes() {
 
 function drillBases() {
   const SECS = 5;
-  const GOAL = 36;
+  const GOAL = drillLevel('bases').goal;   // faster runners need more taps
   let taps = 0;
   let t0 = 0;
   let timer = 0;

@@ -163,6 +163,22 @@ export const vibesGain = (score) => (score >= 0.9 ? 2 : score >= 0.6 ? 1 : 0);
 export const VIBES_PER_STEP = Object.freeze({ contact: 2, power: 2 });
 export const VIBES_DRIFT_GAMES = 3;   // vibes ease one step back toward even every 3 games
 
+// Drills get harder as the skill they train gets better (team bonding: as
+// team vibes get higher). t runs -1 (rating 20) .. 0 (50) .. +1 (80).
+const lerp3 = (lo, mid, hi, t) => (t < 0 ? mid + (mid - lo) * t : mid + (hi - mid) * t);
+export const LEVELS = Object.freeze([[45, 'Rookie'], [55, 'Regular'], [65, 'Veteran'], [75, 'All-Star'], [Infinity, 'Legend']]);
+
+/** Settings for a drill at this rating (or, for team bonding, these team vibes). */
+export function drillTuning(k, rating, vibes = 0) {
+  const t = k === 'vibes' ? clamp(vibes / 2, -1, 1) : clamp(((Number(rating) || 50) - 50) / 30, -1, 1);
+  const r = k === 'vibes' ? 50 + vibes * 10 : Number(rating) || 50;
+  const level = LEVELS.find(([max]) => r < max)[1];
+  if (k === 'cage') return { level, sweepMs: Math.round(lerp3(1300, 1100, 820, t)), windowPct: lerp3(22, 16, 8, t) };
+  if (k === 'tee') return { level, periodMs: Math.round(lerp3(1100, 900, 620, t)) };
+  if (k === 'bases') return { level, goal: Math.round(lerp3(28, 36, 46, t)) };
+  return { level, showMs: Math.round(lerp3(1550, 1300, 900, t)) };
+}
+
 /** Points from a drill score (0-1). */
 export const drillPoints = (score) => (score >= 0.9 ? 3 : score >= 0.6 ? 2 : score >= 0.3 ? 1 : 0);
 
