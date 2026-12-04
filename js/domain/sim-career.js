@@ -248,9 +248,43 @@ export function pickText(ev, ctx = {}, random = Math.random) {
 /** The text to show: the picked one of several, or the event's own. */
 export const eventText = (ev, idx) => (ev.texts ? ev.texts[idx]?.text || ev.texts[0].text : ev.text);
 
+// Storylines (events with chain + chainStep): a step comes up only after the one
+// before it went the right way, and at least CHAIN_GAP games later.
+export const CHAIN_GAP = 2;
+export const CHAIN_ODDS = 0.5;   // after a game, chance the next storyline step comes up (when it can)
+
+function chainOk(ev, c) {
+  if (!ev.chain) return true;
+  const st = c.chains?.[ev.chain] || { at: 0 };
+  if (st.ended || st.done) return false;
+  if (ev.chainStep !== (st.at || 0) + 1) return false;
+  return st.at ? (c.career?.g || 0) - (st.game || 0) >= CHAIN_GAP : true;
+}
+
+/** Move a storyline on ('next') or end it ('end') after a choice. events: all event cards (to spot the last step). */
+export function advanceChain(c, ev, how, events = []) {
+  if (!ev?.chain || !how) return;
+  const st = { ...(c.chains?.[ev.chain] || { at: 0 }) };
+  if (how === 'end') st.ended = true;
+  else {
+    st.at = ev.chainStep;
+    st.game = c.career?.g || 0;
+    if (!events.some((e) => e.chain === ev.chain && e.chainStep === ev.chainStep + 1)) st.done = true;
+  }
+  c.chains = { ...(c.chains || {}), [ev.chain]: st };
+}
+
+/** A new season: storylines that went the wrong way can start over. */
+export function resetEndedChains(c) {
+  const out = {};
+  for (const [k, st] of Object.entries(c.chains || {})) if (!st.ended || st.done) out[k] = st;
+  c.chains = out;
+}
+
 /** Events that could fire right now. */
 export function eligibleEvents(events, c, { phase, trigger = null, step = null, ...ctx } = {}) {
   return events.filter((ev) => ev.phase === phase
+    && chainOk(ev, c)
     && (!trigger || ev.trigger === trigger)
     && (!step || ev.step === step)
     && !(ev.oncePerCareer && (c.seen || []).includes(ev.id))
@@ -290,6 +324,7 @@ export function applyEffects(c, eff = {}, { inGame = false } = {}) {
     if (c.trainReady) { c.trainReady = false; c.skip -= 1; }
   }
   if (eff.setFlag) c.flags = { ...(c.flags || {}), [eff.setFlag]: true };
+  if (eff.setVar) c.vars = { ...(c.vars || {}), ...eff.setVar };
   return { special: eff.special || null, nowTemps, teammateTemps: inGame ? (eff.teammateTemp || []) : [] };
 }
 
@@ -323,6 +358,9 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     temps: [],
     flags: {},
     seen: [],                // event ids already shown (oncePerCareer)
+    chains: {},              // storylines: { [chain]: { at, game, ended?, done? } }
+    vars: {},                // words remembered for event text ({veggie}, {mascot}, ...)
+    mascot: '',              // the team mascot ('eggplant' | 'zucchini' | 'carrot') once he arrives
     trainReady: true,        // one training session between games
     skip: 0,                 // training sessions lost to events
     captain: false,          // named captain: picks his own batting spot

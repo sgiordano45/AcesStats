@@ -25,8 +25,10 @@ import {
   CALENDAR, calendarStop, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, trainable, effectiveRatings, afterGame,
-  EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen
+  EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
+  CHAIN_ODDS, advanceChain, resetEndedChains
 } from '../domain/sim-career.js';
+import { MASCOTS, mountMascot } from '../features/sim/mascot.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
 import { confirmModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
@@ -210,6 +212,7 @@ function startSeason() {
   c.schedule = makeSchedule(c.team, teamKeys(), stop().games);
   c.record = { w: 0, l: 0, t: 0 };
   c.season = blankLine();
+  resetEndedChains(c);
 }
 
 const nextIdx = () => C.career.schedule.findIndex((gm) => !gm.res);
@@ -262,6 +265,7 @@ function renderHub() {
         </div>
         <span class="cr-points" title="Training points">${c.points} pts</span>
       </div>
+      ${c.mascot ? `<div class="cr-mascot-row"><canvas class="cr-mascot" id="crMascotHub" width="80" height="80" aria-label="${esc(MASCOTS[c.mascot]?.name || '')}, the team mascot"></canvas><span><strong>${esc(MASCOTS[c.mascot]?.name || '')}</strong><br><span class="cr-muted cr-small">Team mascot. Dances when you get a hit.</span></span></div>` : ''}
       ${statusChips(c)}
       ${trainTiles(c)}
       <p class="cr-muted cr-small">Spend points to raise a rating. Each point costs more the higher the rating, up to 80.</p>
@@ -285,9 +289,10 @@ function renderHub() {
     <p class="cr-foot"><button type="button" class="aces-btn is-ghost" id="crReset">Start a new career</button></p>`;
 
   $('crPlay')?.addEventListener('click', () => (c.game ? resumeGame() : startGame(i)));
+  if (c.mascot && $('crMascotHub')) mountMascot($('crMascotHub'), c.mascot, { always: true });
   if (pending) {
     const ev = variantFor(pending, c, {});
-    eventCard($('crEvent'), ev, c.pending.vars || {}, { onDone: () => { c.pending = null; save(); renderHub(); } });
+    eventCard($('crEvent'), ev, { ...(c.vars || {}), ...(c.pending.vars || {}) }, { onDone: () => { c.pending = null; save(); renderHub(); } });
   }
   $('crHub').querySelectorAll('[data-raise]').forEach((b) => b.addEventListener('click', () => raise(b.dataset.raise)));
   $('crHub').querySelectorAll('[data-drill]').forEach((b) => b.addEventListener('click', () => startDrill(b.dataset.drill)));
@@ -452,6 +457,12 @@ function showIngame(g) {
   });
 }
 
+/** A teammate's name (for storylines that start between games). */
+function randomTeammate() {
+  const mates = C.pool.players.filter((p) => String(p.team).toLowerCase() === C.career.team && p.id !== C.career.playerId);
+  return mates.length ? mates[Math.floor(Math.random() * mates.length)].name : 'A teammate';
+}
+
 /** Take a player out of a lineup for the rest of the game (ejections). */
 function removeFromLineup(g, ti, id) {
   const t = g.teams[ti];
@@ -508,6 +519,7 @@ function renderAtBat(message = '') {
       ${recentPlays(g)}
     </section>
     <section class="aces-card cr-card cr-ab">
+      ${c.mascot ? '<canvas class="cr-mascot is-dugout" id="crMascot" width="80" height="80" aria-hidden="true"></canvas>' : ''}
       <div class="cr-row">
         <div><strong>${esc(c.playerName)}</strong> <span class="cr-muted">vs ${esc(pitcher.name)}</span></div>
         <span class="cr-count" aria-live="polite">${c.ab.balls}-${c.ab.strikes}</span>
@@ -533,6 +545,7 @@ function renderAtBat(message = '') {
       </div>
     </section>`;
 
+  C.mascot = c.mascot && $('crMascot') ? mountMascot($('crMascot'), c.mascot) : null;
   $('crSwing').addEventListener('click', onSwingButton);
   $('crPitch').addEventListener('pointerdown', (e) => { e.preventDefault(); onSwingButton(); });
   $('crSimAB').addEventListener('click', () => { stopPitch(); finishPA(null); });
@@ -661,6 +674,7 @@ function finishPA(odds, lead = '') {
   g.career.seen = g.log.length;
   C.career.ab = null;
   if (play.kind === 'K' && !g.over) rollIngame(g, 'afterYourStrikeout', {}, { kind: 'K' });
+  if (['1B', '2B', '3B', 'HR'].includes(play.kind)) C.mascot?.dance(play.kind === 'HR' ? 5000 : 3400);
   save();
   $('crMsg').innerHTML = `${lead ? `${esc(lead)} ` : ''}<strong>${esc(entry?.text || '')}</strong>`;
   const btn = $('crSwing');
@@ -688,9 +702,14 @@ function finishGame() {
   c.career = addLine(c.career, box);
   c.points += pts;
   afterGame(c);   // boosts tick down, mood drifts back, training session ready
-  if (Math.random() < EVENT_ODDS.between) {
-    const ev = pickEvent(eligibleEvents(CAREER_EVENTS, c, { phase: 'between' }));
-    if (ev) c.pending = { id: ev.id, vars: { team: c.teamName, _t: pickText(ev) } };
+  const between = eligibleEvents(CAREER_EVENTS, c, { phase: 'between' });
+  const story = between.filter((e) => e.chain);
+  let ev = null;
+  if (story.length && Math.random() < CHAIN_ODDS) ev = pickEvent(story);
+  else if (Math.random() < EVENT_ODDS.between) ev = pickEvent(between.filter((e) => !e.chain));
+  if (ev) {
+    const mate = ev.chain ? (c.vars?.[`${ev.chain}Mate`] || randomTeammate()) : undefined;
+    c.pending = { id: ev.id, vars: { team: c.teamName, _t: pickText(ev), ...(mate ? { teammate: mate } : {}) } };
   }
   c.game = null;
   c.ab = null;
@@ -746,6 +765,11 @@ function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
     const c = C.career;
     const { special, nowTemps, teammateTemps } = applyEffects(c, ch.effects || {}, { inGame: !!game });
     markSeen(c, ev.id);
+    if (ev.chain) {
+      if (vars.teammate && !c.vars?.[`${ev.chain}Mate`]) c.vars = { ...(c.vars || {}), [`${ev.chain}Mate`]: vars.teammate };
+      advanceChain(c, ev, ch.effects?.chain, CAREER_EVENTS);
+    }
+    vars = { ...vars, ...(c.vars || {}) };
     const notes = [runSpecial(ev.special, { game, ctx }), runSpecial(special, { game, ctx })].filter(Boolean);
     if (game) nowTemps.forEach((t) => applyNow(game, t));
     if (game && ctx.teammateId) teammateTemps.forEach((t) => applyNow(game, t, ctx.teammateId));
@@ -803,6 +827,9 @@ function runSpecial(name, { game = null, ctx = {} } = {}) {
     case 'ejectBoth':
       if (game) { if (ctx.teammateId) removeFromLineup(game, game.career.mine, ctx.teammateId); ejectMe(); }
       return 'You\'re both done for the day. The rest of the game sims without you, and the umps will remember this for 3 games.';
+    case 'mascot':
+      c.mascot = c.vars?.veggie || 'zucchini';
+      return `${MASCOTS[c.mascot].name} is now the team mascot. Watch the dugout when you get a hit.`;
     case 'ejectSelf':
       if (game) ejectMe();
       return 'You\'re done for the day. The rest of the game sims without you, and the umps will remember this for 3 games.';
@@ -1028,6 +1055,7 @@ if (!user) {
     if (C.career) {
       const c = C.career;
       c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
+      c.chains ??= {}; c.vars ??= {}; c.mascot ??= '';
       c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
       if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
     }

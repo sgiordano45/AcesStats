@@ -9,11 +9,18 @@
 //                 (order lives in OFFSEASON_STEPS, js/domain/sim-career-draft.js):
 //                 'aceys' -> 'events' -> 'preDraft' -> 'faDecision' -> draft
 //
-// Text can use {team} (your team), {accused} (team accused of tanking),
+// Text can use {team} (your team), {accused} (team accused of tanking), {veggie} and
+// {mascot} (the veggie storyline),
 // {teammate} (a random teammate's name), {expansion} (the new team's name).
 //
 // variants: checked top to bottom, first whose `when` matches is used;
 //   a variant with no `when` is the fallback.
+// Storylines: events with chain: 'name' and chainStep: 1, 2, 3... play out in
+//   order across a season (a couple of games apart). A choice with
+//   effects.chain: 'next' moves the story on; 'end' ends it (it can start over
+//   next season). The player doesn't know which choice keeps it going.
+//   effects.setVar: { key: value } remembers a word for later text ({veggie}, {mascot}).
+//
 // texts: instead of one text, a few to pick from at random. Each can list the
 //   play kinds it fits (kinds: ['K'], etc.); the event only fires when one fits.
 //
@@ -241,6 +248,74 @@ export const CAREER_EVENTS = [
     ]
   },
 
+  // ---------- STORYLINE: THE TEAM VEGETABLE (between games, over a season) ----------
+
+  {
+    id: 'veggie-1',
+    phase: 'between',
+    chain: 'veggie',
+    chainStep: 1,
+    title: 'Garden Update',
+    text: '{teammate} posts a photo in the team chat: a vegetable he grew in his backyard. He is extremely proud of it. What is it?',
+    choices: [
+      { label: 'An eggplant', result: 'It is huge. It is glossy. He is holding it with both hands. The chat goes quiet for a second.', effects: { setVar: { veggie: 'eggplant', mascot: 'Eggy' }, chain: 'next' } },
+      { label: 'A zucchini', result: 'It is enormous. Easily two feet long. He is cradling it like a newborn.', effects: { setVar: { veggie: 'zucchini', mascot: 'Zuke' }, chain: 'next' } },
+      { label: 'A carrot', result: 'It is a big carrot. An alarmingly big carrot. It has two legs, somehow.', effects: { setVar: { veggie: 'carrot', mascot: 'Charlie' }, chain: 'next' } }
+    ]
+  },
+
+  {
+    id: 'veggie-2',
+    phase: 'between',
+    chain: 'veggie',
+    chainStep: 2,
+    title: 'The Chat Has Notes',
+    text: 'The replies to {teammate}\'s {veggie} photo are not about gardening. Someone says it looks a little suggestive. Fifteen people agree. {teammate} insists it is just a vegetable.',
+    choices: [
+      { label: 'Pile on with a winking face', result: 'The thread hits 200 messages. {teammate} is laughing too. Mostly.', effects: { mood: 1, chain: 'next' } },
+      { label: 'Defend his gardening', result: 'You remind everyone that it is a hard-working {veggie}. The chat moves on to fantasy football. The moment has passed.', effects: { teamMood: 1, chain: 'end' } }
+    ]
+  },
+
+  {
+    id: 'veggie-3',
+    phase: 'between',
+    chain: 'veggie',
+    chainStep: 3,
+    title: 'Enhance',
+    text: 'Someone runs the {veggie} photo through an AI app. Now it has arms. Then sunglasses. By lunch it is dunking a basketball, starring in a movie poster, and wearing a {team} jersey.',
+    choices: [
+      { label: 'Make one of it hitting a home run', result: 'Your version, the {veggie} launching one over the fence at Senior Field, becomes the most-liked post in chat history.', effects: { points: 1, chain: 'next' } },
+      { label: 'Ask everyone to get back to work', result: 'The chat goes quiet. Somewhere, a {veggie} in sunglasses is forgotten.', effects: { chain: 'end' } }
+    ]
+  },
+
+  {
+    id: 'veggie-4',
+    phase: 'between',
+    chain: 'veggie',
+    chainStep: 4,
+    title: 'A Mascot Is Born',
+    text: 'The AI {veggie} keeps turning up: on the lineup card, on the group chat photo, on the schedule. Someone starts calling him {mascot}. It sticks.',
+    choices: [
+      { label: 'Make {mascot} the official team mascot', result: '{mascot} is now the {team} profile picture. Opposing teams are confused, and a little jealous.', effects: { teamMood: 1, chain: 'next' } },
+      { label: 'Let the joke run its course', result: '{mascot} fades away. The chat goes back to arguing about the rainout.', effects: { chain: 'end' } }
+    ]
+  },
+
+  {
+    id: 'veggie-5',
+    phase: 'between',
+    chain: 'veggie',
+    chainStep: 5,
+    title: '{mascot} Has Arrived',
+    text: '{teammate} shows up to the game with a giant stuffed {veggie} wearing an Aces hat. {mascot} is real now, and he wants a spot in the dugout.',
+    choices: [
+      { label: 'Give {mascot} the best seat in the dugout', result: '{mascot} dances every time you get a hit. The umps pretend not to see him.', effects: { teamMood: 2, chain: 'next', special: 'mascot' } },
+      { label: 'Leave him in the car', result: 'It is 90 degrees out. {mascot} does not make it. Nobody talks about it.', effects: { mood: -1, chain: 'end' } }
+    ]
+  },
+
   // ---------- BETWEEN GAMES ----------
 
   {
@@ -418,3 +493,4 @@ export const CAREER_EVENTS = [
 // ejectBoth          - teammate and the career player are both out; also umpGrudge
 // ejectSelf          - career player is out for the rest of the game; also umpGrudge
 // autoErrorOF        - this fielding play is an automatic error, not charged to you
+// mascot             - the team gets its mascot ({veggie}): he dances in the dugout when you get a hit
