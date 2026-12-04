@@ -6,12 +6,14 @@
 //   requests, plus the season settings and when stats were last aggregated.
 // Site status also switches the phase (regular / playoffs / offseason) in
 // siteConfig/current, so it doesn't take a trip to the Firebase console.
+// Season results records a season's champion and runner-up (champions and
+// runnerUps collections) and can mark the season complete.
 // League staff and admins only; admin-only tools are hidden from league staff.
 
 import { initPage, pageReady, siteUrl } from '../core/app.js';
 import { hasRole } from '../core/auth.js';
-import { db, collection, getDocs, doc, getDoc, setDoc, query, orderBy, limit, where } from '../core/firebase.js';
-import { clearSiteConfigCache, PHASES } from '../core/config.js';
+import { db, auth, collection, getDocs, doc, getDoc, setDoc, query, orderBy, limit, where } from '../core/firebase.js';
+import { clearSiteConfigCache, getSeasons, PHASES } from '../core/config.js';
 import { getSeasonGames } from '../data/games.js';
 import { normalizeGame } from '../domain/standings.js';
 import { parseGameDateTime, formatGameDate } from '../domain/dates.js';
@@ -128,7 +130,8 @@ async function renderTodos(ctx) {
   if (features !== undefined) cards.push(todoCard({ icon: 'message', title: 'New feature requests', count: features, text: `${features} not looked at yet`, href: 'admin/content.html?tab=feedback', action: 'Open feedback' }));
   $('adminTodos').innerHTML = cards.join('');
 
-  renderStatus(ctx, { seasonId, latest, summary, regularLeft: games ? games.regularLeft : null });
+  ctx.statusInfo = { seasonId, latest, summary, regularLeft: games ? games.regularLeft : null };
+  renderStatus(ctx, ctx.statusInfo);
 }
 
 // ---------------------------------------------------------------------------
@@ -192,6 +195,168 @@ async function changePhase(ctx, info, next) {
 }
 
 // ---------------------------------------------------------------------------
+// Season results: champion and runner-up
+// ---------------------------------------------------------------------------
+// Saves champions/{seasonId} { seasonId, team, runnerUp, mvp } and
+// runnerUps/{seasonId} { seasonId, runnerUp }; player.js reads runner-ups only
+// from runnerUps, the other pages read runnerUp off the champion doc. When a
+// season already has a doc under another ID, that doc is updated rather than
+// adding a second one.
+// "Mark complete" stamps seasons/{id}.completed and switches the phase to
+// Offseason. It leaves seasons.isActive alone: Cloud Functions and older pages
+// still find the current season by it, and the Season Setup wizard turns it
+// off when the next season is made active.
+
+const tidy = (s) => String(s || '').trim();
+const same = (a, b) => tidy(a).toLowerCase() === tidy(b).toLowerCase();
+
+async function findTitleDoc(col, seasonId) {
+  const own = await getDoc(doc(db, col, seasonId)).catch(() => null);
+  if (own?.exists()) return own;
+  const snap = await getDocs(query(collection(db, col), where('seasonId', '==', seasonId))).catch(() => null);
+  return snap?.docs[0] || null;
+}
+
+async function loadResults(seasonId) {
+  const [raw, seasonSnap, champ, runner] = await Promise.all([
+    getSeasonGames(seasonId).catch((err) => { console.warn('[admin] results games unavailable', err); return []; }),
+    getDoc(doc(db, 'seasons', seasonId)).catch(() => null),
+    findTitleDoc('champions', seasonId),
+    findTitleDoc('runnerUps', seasonId)
+  ]);
+  const season = seasonSnap?.exists() ? seasonSnap.data() : {};
+
+  const teams = new Map();
+  const add = (t) => { const n = tidy(t); if (n && n.toLowerCase() !== 'tbd' && !teams.has(n.toLowerCase())) teams.set(n.toLowerCase(), n); };
+  (season.teams || []).forEach(t => add(typeof t === 'string' ? t : (t?.name || t?.id)));
+  const games = raw.map(r => ({ g: normalizeGame(r), at: parseGameDateTime(r.date, r.time)?.getTime() || 0 })).filter(x => x.g);
+  games.forEach(({ g }) => { add(g.home); add(g.away); });
+
+  // The last decided playoff game is the final: its winner over its loser.
+  const finals = games.filter(({ g }) => g.type === 'playoff' && g.winner && g.winner !== 'Tie')
+    .sort((a, b) => (a.g.dateKey === b.g.dateKey ? a.at - b.at : a.g.dateKey < b.g.dateKey ? -1 : 1));
+  const last = finals[finals.length - 1]?.g;
+  const suggested = last ? {
+    champion: last.winner,
+    runnerUp: same(last.winner, last.home) ? last.away : last.home,
+    score: last.hasScores ? `${Math.max(last.homeScore, last.awayScore)}-${Math.min(last.homeScore, last.awayScore)}` : ''
+  } : null;
+
+  const c = champ?.data() || {};
+  const r = runner?.data() || {};
+  const champion = tidy(c.team);
+  const runnerUp = tidy(c.runnerUp) || tidy(r.runnerUp);
+  [champion, runnerUp, suggested?.champion, suggested?.runnerUp].forEach(add);
+
+  return {
+    teams: [...teams.values()].sort((a, b) => a.localeCompare(b)),
+    champDocId: champ?.id || null,
+    runnerDocId: runner?.id || null,
+    saved: !!champion,
+    champion,
+    runnerUp,
+    mvp: tidy(c.mvp),
+    completed: season.completed === true,
+    suggested
+  };
+}
+
+async function renderResults(ctx) {
+  const box = $('adminResults');
+  let seasons = [];
+  try { seasons = await getSeasons(); } catch (err) { console.warn('[admin] seasons unavailable', err); }
+  const current = ctx.config?.currentSeasonId || seasons[0]?.id || '';
+  if (!current) { box.innerHTML = '<p class="adm-hint">No seasons yet.</p>'; return; }
+  if (!seasons.some(s => s.id === current)) seasons.unshift({ id: current });
+
+  box.innerHTML = `
+    <div class="aces-field adm-res-season"><label class="aces-label" for="resSeason">Season</label>
+      <span class="aces-select-wrap"><select class="aces-select" id="resSeason">${seasons.map(s =>
+        `<option value="${esc(s.id)}"${s.id === current ? ' selected' : ''}>${esc(seasonLabel(s.id))}${s.id === current ? ' (current)' : ''}</option>`).join('')}</select></span></div>
+    <div id="resBody"><p class="adm-hint">Loading...</p></div>`;
+  $('resSeason').addEventListener('change', () => showResults(ctx, $('resSeason').value));
+  await showResults(ctx, current);
+}
+
+async function showResults(ctx, seasonId) {
+  const body = $('resBody');
+  body.innerHTML = '<p class="adm-hint">Loading...</p>';
+  const data = await loadResults(seasonId);
+  if ($('resSeason').value !== seasonId) return;   // switched seasons while loading
+
+  const isCurrent = seasonId === ctx.config?.currentSeasonId;
+  const champ = data.champion || data.suggested?.champion || '';
+  const runner = data.runnerUp || data.suggested?.runnerUp || '';
+  const options = (sel) => '<option value="">Choose a team</option>' +
+    data.teams.map(t => `<option value="${esc(t)}"${same(t, sel) ? ' selected' : ''}>${esc(t)}</option>`).join('');
+  const note = data.saved
+    ? `Saved: <strong>${esc(data.champion)}</strong>${data.runnerUp ? ` over ${esc(data.runnerUp)}` : ''}.`
+    : data.suggested
+      ? `Not saved yet. Filled in from the last playoff game${data.suggested.score ? ` (${esc(data.suggested.score)})` : ''}: check it and save.`
+      : 'Not saved yet, and no decided playoff game found to fill it in from.';
+  const done = data.completed && ctx.config?.phase === PHASES.OFFSEASON;
+
+  body.innerHTML = `
+    <p class="adm-hint">${note}</p>
+    <div class="adm-res-grid">
+      <div class="aces-field"><label class="aces-label" for="resChamp">Champion</label>
+        <span class="aces-select-wrap"><select class="aces-select" id="resChamp">${options(champ)}</select></span></div>
+      <div class="aces-field"><label class="aces-label" for="resRunner">Runner-up</label>
+        <span class="aces-select-wrap"><select class="aces-select" id="resRunner">${options(runner)}</select></span></div>
+      <div class="aces-field"><label class="aces-label" for="resMvp">Playoff MVP (optional)</label>
+        <input class="aces-input" id="resMvp" type="text" maxlength="80" value="${esc(data.mvp)}"></div>
+    </div>
+    ${isCurrent ? `<label class="adm-check"><input type="checkbox" id="resComplete"${done ? ' checked disabled' : ' checked'}>
+      <span>${done ? 'Season marked complete' : 'Also mark the season complete (switches the site to Offseason)'}</span></label>` : ''}
+    <button class="aces-btn is-primary" id="resSave" type="button">${data.saved ? 'Update results' : 'Save results'}</button>`;
+
+  $('resSave').addEventListener('click', () => saveResults(ctx, seasonId, data));
+}
+
+async function saveResults(ctx, seasonId, data) {
+  const team = $('resChamp').value;
+  const runnerUp = $('resRunner').value;
+  const mvp = tidy($('resMvp').value);
+  const box = $('resComplete');
+  const complete = !!box?.checked && !box.disabled;
+
+  if (!team || !runnerUp) { showToast('Pick both the champion and the runner-up', 'error'); return; }
+  if (same(team, runnerUp)) { showToast("The champion and runner-up can't be the same team", 'error'); return; }
+
+  const label = seasonLabel(seasonId);
+  const ok = await confirmModal([
+    `Save ${team} as the ${label} champion, over ${runnerUp}?`,
+    mvp ? `Playoff MVP: ${mvp}.` : '',
+    complete ? 'The season will also be marked complete and the site switched to Offseason.' : ''
+  ].filter(Boolean).join('\n\n'), { title: 'Save season results', confirmLabel: 'Save' });
+  if (!ok) return;
+
+  const btn = $('resSave');
+  btn.disabled = true;
+  const stamp = { updatedAt: new Date(), updatedBy: auth.currentUser?.uid || '' };
+  try {
+    await setDoc(doc(db, 'champions', data.champDocId || seasonId), { seasonId, team, runnerUp, mvp, ...stamp }, { merge: true });
+    await setDoc(doc(db, 'runnerUps', data.runnerDocId || seasonId), { seasonId, runnerUp, ...stamp }, { merge: true });
+
+    if (complete) {
+      await setDoc(doc(db, 'seasons', seasonId), { completed: true, completedAt: new Date() }, { merge: true });
+      if (ctx.config?.phase !== PHASES.OFFSEASON) {
+        await setDoc(doc(db, 'siteConfig', 'current'), { phase: PHASES.OFFSEASON, phaseUpdatedAt: new Date() }, { merge: true });
+        clearSiteConfigCache();
+        ctx.config = { ...(ctx.config || {}), phase: PHASES.OFFSEASON };
+        if (ctx.statusInfo) renderStatus(ctx, ctx.statusInfo);
+      }
+    }
+    showToast(`${team} saved as ${label} champion`, 'success');
+    await showResults(ctx, seasonId);
+  } catch (err) {
+    console.error('[admin] results save failed', err);
+    btn.disabled = false;
+    showToast(`Couldn't save the results: ${err.code || err.message}`, 'error');
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Start
 // ---------------------------------------------------------------------------
 
@@ -199,7 +364,13 @@ async function main() {
   const ctx = await initPage({ title: 'Admin', role: 'league-staff', deniedMessage: 'The admin area is for league staff and admins.' });
   mountAdminShell(ctx.profile, 'admin/index.html');
   pageReady();
-  await renderTodos(ctx);
+  await Promise.all([
+    renderTodos(ctx),
+    renderResults(ctx).catch((err) => {
+      console.error('[admin] season results failed', err);
+      $('adminResults').innerHTML = '<p class="adm-hint">Could not load season results.</p>';
+    })
+  ]);
 }
 
 main();
