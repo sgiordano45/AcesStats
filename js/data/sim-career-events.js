@@ -1,0 +1,400 @@
+// js/data/sim-career-events.js
+// Backyard Aces Softball - Career Mode event cards
+// Real (allegedly) moments from Mountainside Aces history.
+//
+// phase:
+//   'between'   - fires after a game, before the next one
+//   'ingame'    - interrupts a game at a specific moment (see trigger)
+//   'offseason' - fires between career seasons; step says where in the offseason
+//                 (order lives in OFFSEASON_STEPS, js/domain/sim-career-draft.js):
+//                 'aceys' -> 'events' -> 'preDraft' -> 'faDecision' -> draft
+//
+// Text can use {team} (your team), {accused} (team accused of tanking),
+// {teammate} (a random teammate's name).
+//
+// variants: checked top to bottom, first whose `when` matches is used;
+//   a variant with no `when` is the fallback.
+//
+// effects (all optional):
+//   points: n                          training points (+/-)
+//   mood: n                            mood delta; mood runs -2..+2 and widens/narrows the timing window
+//   temp: [{ stat, amount, games }]    temporary change for the next N games (games: 0 = rest of this game)
+//                                      contact/power/speed/range/arm/pitch are 20-80 ratings (use ~3-5);
+//                                      timing is career-mode only, in mood-style steps (-2..+2)
+//   skipTraining: n                    lose N training sessions
+//   setFlag: 'name'                    remember something for later events
+//   special: 'name'                    engine hook (see SPECIAL HOOKS at bottom)
+//
+// conditions (all optional, on the event or on a variant's `when`):
+//   onTeam / notOnTeam: 'Silver'       player's current team
+//   position: 'OF'                     player's position group
+//   requiresFlag: 'name'               only if an earlier event set this flag
+//   teamFinish: 'last' | 'notLast'     where your team finished in the standings
+//   rolled: 'name'                     engine rolled this outcome (see event.rolls)
+//   oncePerCareer: true                never repeats
+//   always: true                       fires every time its step comes up
+//   weight: n                          relative odds (default 1)
+
+export const CAREER_EVENTS = [
+
+  // ---------- OFFSEASON: ACEYS (every offseason) ----------
+
+  {
+    id: 'aceys',
+    phase: 'offseason',
+    step: 'aceys',
+    always: true,
+    title: 'The Aceys',
+    rolls: { redraft: 0.25 },   // chance the board hijacks the night with a redraft
+    variants: [
+      {
+        when: { rolled: 'redraft', notOnTeam: 'Silver' },
+        title: 'The Aceys... Interrupted',
+        text: 'Halfway through the Aceys, the board grabs the mic: full league redraft. The ceremony is over. Nobody gets their trophy. Your team finally had chemistry, and a guy who brings the good cooler. Gone.',
+        choices: [
+          { label: 'Lobby the board to cancel it', result: 'You send a 9-paragraph email. Nobody reads past paragraph 2.', effects: { mood: -1, points: 1, setFlag: 'redraftAnnounced', special: 'redraft' } },
+          { label: 'Accept your fate', result: 'You quietly start scouting who you want to end up with.', effects: { mood: -1, setFlag: 'redraftAnnounced', special: 'redraft' } }
+        ]
+      },
+      {
+        when: { rolled: 'redraft', onTeam: 'Silver' },
+        title: 'The Aceys... Interrupted',
+        text: 'Halfway through the Aceys, the board grabs the mic: full league redraft. The ceremony is over. Nobody gets their trophy. For the first time in years, Silver has hope.',
+        choices: [
+          { label: 'Celebrate loudly', result: 'The other 10 teams take note. Screenshots are taken.', effects: { mood: 2, setFlag: 'redraftAnnounced', special: 'redraft' } },
+          { label: 'Play it cool', result: 'You celebrate privately. In your car. For 20 minutes.', effects: { mood: 1, points: 1, setFlag: 'redraftAnnounced', special: 'redraft' } }
+        ]
+      },
+      {
+        text: 'The annual Aceys award ceremony is here. Somebody rented a room. There is a red carpet (a towel).',
+        special: 'aceys', // engine picks an award from season stats, or "no award"
+        choices: [
+          { label: 'Give a speech', result: 'You thank your agent, your bat, and the ice cream truck.', effects: { mood: 1 } },
+          { label: 'Heckle the winners', result: 'The room loves it. The winners do not.', effects: { mood: 1, points: 1 } }
+        ]
+      }
+    ]
+  },
+
+  // ---------- OFFSEASON: GENERAL EVENTS (0-2 per offseason) ----------
+
+  {
+    id: 'board-formed',
+    phase: 'offseason',
+    step: 'events',
+    oncePerCareer: true,
+    title: 'The Board Is Formed',
+    text: 'The league now has an official Board of Directors. There are bylaws. There may be minutes.',
+    choices: [
+      { label: 'Run for a seat', result: 'You win a seat. Meetings eat into your cage time, but you get a say in everything.', effects: { skipTraining: 2, points: 1, special: 'boardMember' } },
+      { label: 'Let someone else handle it', result: 'You will complain about their decisions instead, as is tradition.', effects: { mood: 1 } }
+    ]
+  },
+
+  {
+    id: 'new-teams',
+    phase: 'offseason',
+    step: 'events',
+    oncePerCareer: true,
+    title: 'Expansion!',
+    text: 'New teams have been added to the league. Fresh faces, fresh jerseys, nobody knows where they like to hit it yet.',
+    choices: [
+      { label: 'Scout the new guys', result: 'You watch their pickup video twice. Knowledge is power.', effects: { points: 2, special: 'addNewTeams' } },
+      { label: 'Welcome them with a beatdown', result: 'You circle their games on the schedule.', effects: { temp: [{ stat: 'power', amount: 5, games: 3 }], special: 'addNewTeams' } }
+    ]
+  },
+
+  {
+    id: 'under-28-banned',
+    phase: 'offseason',
+    step: 'events',
+    oncePerCareer: true,
+    title: 'Age Restriction',
+    text: 'The league votes to kick out everyone under 28. You nervously check your license.',
+    choices: [
+      { label: 'Breathe a sigh of relief', result: 'You are old enough. The league just got a lot slower around you.', effects: { mood: 1, special: 'leagueSpeedDown' } },
+      { label: 'Mourn the lost foot speed', result: 'Somewhere, a 26-year-old with a 4.5 forty is playing Wiffle ball alone.', effects: { points: 1, special: 'leagueSpeedDown' } }
+    ]
+  },
+
+  {
+    id: 'pickup-game',
+    phase: 'offseason',
+    step: 'events',
+    title: 'Offseason Pickup Game',
+    text: 'Somebody organized a pickup game in the offseason. In this weather. The RSVPs are mostly Maybe.',
+    choices: [
+      { label: 'Show up', result: 'Rusty, but you get real reps.', effects: { points: 2, temp: [{ stat: 'timing', amount: 1, games: 2 }] } },
+      { label: 'Stay on the couch', result: 'Somewhere, the Sofa Kings nod in approval.', effects: { mood: 1, setFlag: 'stayedOnCouch' } }
+    ]
+  },
+
+  {
+    id: 'league-website',
+    phase: 'offseason',
+    step: 'events',
+    oncePerCareer: true,
+    title: 'A Website Appears',
+    text: 'Some weirdo built an absurdly detailed league website. It has your spray chart. It has your acesBPI. It knows things.',
+    choices: [
+      { label: 'Check your acesBPI 40 times a day', result: 'You are now deeply aware of your splits.', effects: { points: 1, mood: -1 } },
+      { label: 'Submit a stat correction', result: 'It is approved in 4 minutes. Who is this guy?', effects: { mood: 1 } }
+    ]
+  },
+
+  {
+    id: 'sofa-kings-return',
+    phase: 'offseason',
+    step: 'events',
+    oncePerCareer: true,
+    weight: 0.5,
+    title: 'The Sofa Kings Return',
+    text: 'Rumors confirmed: the Sofa Kings are rejoining the league. Hide your children. Hide your pitchers.',
+    choices: [
+      { label: 'Circle the date', result: 'They are on the schedule. You have one season to prepare.', effects: { points: 2, special: 'addSofaKings' } },
+      { label: 'Request a trade to the Sofa Kings', result: 'Denied. They do not take walk-ons.', effects: { mood: -1, special: 'addSofaKings' } }
+    ]
+  },
+
+  {
+    id: 'super-team',
+    phase: 'offseason',
+    step: 'events',
+    oncePerCareer: true,
+    title: 'Super Team Alert',
+    text: 'Your best teammate just left to form a super team with a bunch of other studs. The group chat is in shambles.',
+    choices: [
+      { label: 'Wish him well', result: 'Classy. Your team is weaker, but your conscience is clean.', effects: { mood: 1, special: 'superTeam' } },
+      { label: 'Take it personally', result: 'Revenge game energy every time you see them.', effects: { mood: -1, special: 'superTeamRevenge' } }
+    ]
+  },
+
+  // ---------- OFFSEASON: RIGHT BEFORE THE DRAFT ----------
+
+  {
+    id: 'redraft-cancelled',
+    phase: 'offseason',
+    step: 'preDraft',
+    requiresFlag: 'redraftAnnounced',
+    weight: 0.5,   // when a redraft is pending, odds it gets called off
+    title: 'Redraft Cancelled',
+    variants: [
+      {
+        when: { notOnTeam: 'Silver' },
+        text: 'Never mind! The redraft is off. The cooler guy stays. (The FA draft is still on.)',
+        choices: [
+          { label: 'Take a victory lap', result: 'Your team is intact and you are thrilled.', effects: { mood: 2, special: 'cancelRedraft' } }
+        ]
+      },
+      {
+        when: { onTeam: 'Silver' },
+        text: 'Never mind! The redraft is off. Silver remains Silver. (The FA draft is still on.)',
+        choices: [
+          { label: 'Stare into the distance', result: 'You hit the cage harder than ever. Out of spite.', effects: { mood: -2, points: 2, special: 'cancelRedraft' } }
+        ]
+      }
+    ]
+  },
+
+  {
+    id: 'tanking-accusation',
+    phase: 'offseason',
+    step: 'preDraft',
+    weight: 0.6,
+    title: 'Tanking Allegations',
+    variants: [
+      {
+        when: { teamFinish: 'last' },
+        text: '{team} finished dead last, and the league chat has noticed some suspicious lineups down the stretch. You are being accused of tanking for the #1 pick.',
+        choices: [
+          { label: 'Deny everything', result: 'The board opens an investigation. Fingers crossed.', effects: { mood: -1, special: 'tankingProbe' } },
+          { label: 'Admit it was strategy', result: 'Points for honesty. The board strips your #1 pick anyway.', effects: { mood: 1, points: 1, special: 'stripTopPick' } }
+        ]
+      },
+      {
+        text: '{accused} finished dead last, and the league chat thinks they tanked for the #1 pick. Screenshots of their lineup cards are circulating.',
+        choices: [
+          { label: 'Pile on in the league chat', result: 'The pressure works. The board opens an investigation.', effects: { mood: 1, special: 'tankingProbe' } },
+          { label: 'Stay out of it', result: 'You use the time to get some swings in instead.', effects: { points: 1 } }
+        ]
+      }
+    ]
+  },
+
+  // ---------- OFFSEASON: FA DECISION (every offseason, skipped during a redraft) ----------
+
+  {
+    id: 'fa-decision',
+    phase: 'offseason',
+    step: 'faDecision',
+    always: true,
+    title: 'Free Agent Draft',
+    text: 'The FA draft is coming up. A couple of guys around the league are putting their names in. Do you stay with {team}, or take your chances?',
+    choices: [
+      { label: 'Stay with {team}', result: 'Loyalty. You know where the good cooler is.', effects: {} },
+      { label: 'Enter the FA draft', result: 'Your name is in the pool. Whoever picks you, that is home now.', effects: { special: 'declareFA' } }
+    ]
+  },
+
+  // ---------- BETWEEN GAMES ----------
+
+  {
+    id: 'named-captain',
+    phase: 'between',
+    oncePerCareer: true,
+    weight: 0.6,
+    title: 'Captain Now?',
+    text: 'Surprise: you have been named captain. Nobody asked you. You have a lineup card now.',
+    choices: [
+      { label: 'Accept the C', result: 'You can set your own spot in the batting order. With great power comes great texting.', effects: { mood: 1, special: 'captain' } },
+      { label: 'Pass', result: 'You dodge the responsibility. And the texting.', effects: { points: 1 } }
+    ]
+  },
+
+  {
+    id: 'illegal-player',
+    phase: 'between',
+    title: 'Who Is That Guy?',
+    text: 'Turns out the team you just played had an illegal player on the field. He was very good.',
+    choices: [
+      { label: 'File a protest', result: 'The board rules in your favor. Forfeit win!', effects: { special: 'forfeitWin' } },
+      { label: 'Let it slide', result: 'Sportsmanship. Your teammates are furious, but you sleep well.', effects: { mood: 1, points: 1 } }
+    ]
+  },
+
+  {
+    id: 'league-chat-drama',
+    phase: 'between',
+    weight: 1.5,
+    title: 'Drama in the League Chat',
+    text: 'The league chat is on fire over a disputed call from three weeks ago.',
+    choices: [
+      { label: 'Weigh in', result: 'You make some valid points. Nobody changes their mind.', effects: { mood: -1, skipTraining: 1 } },
+      { label: 'Mute the chat', result: 'Peace. Focus. You lock in for the next game.', effects: { temp: [{ stat: 'timing', amount: 1, games: 1 }] } }
+    ]
+  },
+
+  {
+    id: '500-messages',
+    phase: 'between',
+    weight: 1.5,
+    title: '500 Unread',
+    text: 'You look at your phone after the game. 500 messages. Something minor happened.',
+    choices: [
+      { label: 'Read all 500', result: 'It was about a sunflower seed bag. You lose an evening.', effects: { skipTraining: 1 } },
+      { label: 'Mark all as read', result: 'Bold. One of those messages moved the game time. You show up in the 2nd inning.', effects: { mood: 1, special: 'missFirstAtBat' } }
+    ]
+  },
+
+  {
+    id: 'umps-threaten',
+    phase: 'between',
+    title: 'Ump Strike',
+    text: 'The umps are threatening to stop showing up. Something about "the attitude of certain players."',
+    choices: [
+      { label: 'Apologize on behalf of everyone', result: 'They are back. You are now on their good side.', effects: { mood: 1, special: 'umpFavor' } },
+      { label: 'Say they missed some calls anyway', result: 'They show up. They remember your name.', effects: { special: 'umpGrudge' } }
+    ]
+  },
+
+  {
+    id: 'injury-support',
+    phase: 'between',
+    oncePerCareer: true,
+    title: 'Aces Take Care of Their Own',
+    text: 'A leaguemate went down with a serious injury. Within a day, every team in the league is pitching in to help him and his family.',
+    choices: [
+      { label: 'Chip in', result: 'Rivalries are paused. This is what the league is about.', effects: { mood: 2 } },
+      { label: 'Bring dinner over', result: 'Rivalries are paused. This is what the league is about.', effects: { mood: 2 } }
+    ]
+  },
+
+  // ---------- IN-GAME ----------
+
+  {
+    id: 'ice-cream-truck',
+    phase: 'ingame',
+    trigger: 'beforeAtBat',
+    title: 'Is That... the Ice Cream Truck?',
+    text: 'The ice cream truck just pulled up behind the backstop. It is playing the song.',
+    choices: [
+      { label: 'Grab a cone between innings', result: 'Delicious. Your focus is shot.', effects: { mood: 1, temp: [{ stat: 'timing', amount: -2, games: 0 }] } },
+      { label: 'Stay locked in', result: 'You have discipline. You also have regrets.', effects: { points: 1 } }
+    ]
+  },
+
+  {
+    id: 'teammate-bunted',
+    phase: 'ingame',
+    trigger: 'afterTeammateAtBat',
+    title: 'He Bunted.',
+    text: '{teammate} squared around and bunted. In a men\'s softball game. Both dugouts are silent.',
+    choices: [
+      { label: 'Slow clap', result: 'The other team starts clapping too. He will never live this down.', effects: { mood: 1 } },
+      { label: 'Silent treatment', result: 'He knows what he did.', effects: { temp: [{ stat: 'power', amount: 5, games: 0 }] } }
+    ]
+  },
+
+  {
+    id: 'ump-ejects-teammate',
+    phase: 'ingame',
+    trigger: 'afterTeammateAtBat',
+    weight: 0.7,
+    title: 'Tossed!',
+    text: '{teammate} did not love that strike call. Words were exchanged. Then more words. He has been ejected.',
+    choices: [
+      { label: 'Pull him back to the dugout', result: 'Cooler heads prevail. You are down a bat for the rest of the game.', effects: { points: 1, special: 'ejectTeammate' } },
+      { label: 'Get in the ump\'s face too', result: 'Now you are both tossed. Worth it? The dugout thinks so.', effects: { mood: 1, special: 'ejectBoth' } }
+    ]
+  },
+
+  {
+    id: 'ump-ejects-you',
+    phase: 'ingame',
+    trigger: 'afterYourStrikeout',
+    weight: 0.5,
+    title: 'Strike Three?!',
+    text: 'The ump just rang you up on a pitch that landed behind the plate. Allegedly.',
+    choices: [
+      { label: 'Walk away', result: 'You bite your tongue. It stings for an inning.', effects: { mood: -1 } },
+      { label: 'Let him have it', result: 'You are ejected. Your speech will be quoted in the group chat for years.', effects: { mood: 1, special: 'ejectSelf' } }
+    ]
+  },
+
+  {
+    id: 'outfield-branch',
+    phase: 'ingame',
+    trigger: 'ballHitToYou',
+    position: 'OF',
+    title: 'The Branch',
+    text: 'A ball rolls right under the giant branch lying in the outfield. Nothing you could do.',
+    special: 'autoErrorOF',
+    choices: [
+      { label: 'Drag it off the field between innings', result: 'Hero. Nobody else was going to do it.', effects: { points: 1 } },
+      { label: 'Blame the branch in the group chat', result: 'Photo evidence attached. The branch has a nickname now.', effects: { mood: 1 } }
+    ]
+  }
+];
+
+// ---------- SPECIAL HOOKS (engine implements these) ----------
+// redraft            - this offseason's draft becomes a full redraft (every player in the pool)
+// cancelRedraft      - undo a pending redraft; the normal FA draft still runs
+// aceys              - pick an award from season stats (MVP, Batting Title, Iron Man, etc.)
+// boardMember        - add "Board" tag on the career card
+// addNewTeams        - add expansion opponents to next season's schedule
+// leagueSpeedDown    - all opponent speed ratings -5 for the season
+// addSofaKings       - add the Sofa Kings (boss team) to next season's schedule
+// superTeam          - move your team's best player to a new stacked opponent
+// superTeamRevenge   - same as superTeam, plus +5 power in games against them
+// tankingProbe       - board investigates the last-place team: 50% they lose the #1 pick
+// stripTopPick       - last-place team drops to the last pick of round 1
+// declareFA          - put the career player into this offseason's FA draft pool
+// captain            - unlock choosing your batting order spot
+// forfeitWin         - flip the last loss to a forfeit win (forfeits count in standings)
+// missFirstAtBat     - next game, player's first plate appearance is skipped
+// umpFavor           - slightly wider strike zone feel (+1 timing) for 3 games
+// umpGrudge          - slightly tighter (-1 timing) for 3 games
+// ejectTeammate      - that teammate is out for the rest of the game (lineup shrinks)
+// ejectBoth          - teammate and the career player are both out; also umpGrudge
+// ejectSelf          - career player is out for the rest of the game; also umpGrudge
+// autoErrorOF        - this fielding play is an automatic error, not charged to you

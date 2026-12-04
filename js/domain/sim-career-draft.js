@@ -1,0 +1,241 @@
+// js/domain/sim-career-draft.js
+// Backyard Aces Softball - Career Mode offseason: retirements, rookies,
+// the FA draft (1-2 veterans change teams each year, plus the career
+// player if he declares), and the full redraft when the board calls one.
+//
+// Pure functions, no Firebase. Teams are plain objects:
+//   teams: { [teamName]: player[] }   player shape from buildPool() in sim-ratings.js
+//   standings: team names, best -> worst
+
+import { simPosition, bestOverall, SCALE, DEFAULTS } from './sim-ratings.js';
+
+export const OFFSEASON = Object.freeze({
+  retirementsPerTeam: 1,          // each team loses one veteran a year (leans toward lower-rated guys)...
+                                  // ...and the same number of rookies enter, so roster sizes hold and
+                                  // every team picks in round 1, worst record first
+  faEntrants: { min: 1, max: 2 }, // CPU veterans who enter the FA draft
+  pickNoise: 4,                   // randomness in CPU picks (ovr points)
+  needBonus: 6                    // bump for a P or C when a team has none
+});
+
+// Order of the offseason (event steps from js/data/sim-career-events.js, then the draft).
+export const OFFSEASON_STEPS = Object.freeze(['aceys', 'events', 'preDraft', 'faDecision', 'draft']);
+
+const ROOKIE_FIRST = ['Mike', 'Chris', 'Dan', 'Joe', 'Matt', 'Nick', 'Tom', 'Kevin', 'Brian', 'Steve', 'Rob', 'Pat', 'Greg', 'Jeff', 'Tony', 'Ray'];
+const ROOKIE_LAST = ['Rizzo', 'Kowalski', 'Doyle', 'Marino', 'Sullivan', 'Brennan', 'Costa', 'Healy', 'Falco', 'Murphy', 'Lombardi', 'Quinn', 'Russo', 'Kelleher', 'DeLuca', 'Walsh'];
+const ROOKIE_POSITIONS = ['P', 'C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF', '2B/SS', '3B/1B', 'LF/RF', '-'];
+
+const clamp = (v) => Math.min(SCALE.MAX, Math.max(SCALE.MIN, Math.round(v)));
+const pickOne = (arr, random) => arr[Math.floor(random() * arr.length)];
+
+function gauss(random) {
+  const u = Math.max(random(), 1e-9);
+  return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * random());
+}
+
+/** Weighted pick of one index; weights >= 0. */
+function weightedIndex(weights, random) {
+  const total = weights.reduce((a, b) => a + b, 0);
+  if (total <= 0) return Math.floor(random() * weights.length);
+  let r = random() * total;
+  for (let i = 0; i < weights.length; i++) { r -= weights[i]; if (r <= 0) return i; }
+  return weights.length - 1;
+}
+
+const allPlayers = (teams) => Object.entries(teams).flatMap(([team, ps]) => ps.map((p) => ({ team, p })));
+
+function cloneTeams(teams) {
+  const out = {};
+  for (const [t, ps] of Object.entries(teams)) out[t] = [...ps];
+  return out;
+}
+
+function removeFrom(teams, team, id) {
+  teams[team] = teams[team].filter((p) => p.id !== id);
+}
+
+// ---------------------------------------------------------------------------
+// Draft order
+// ---------------------------------------------------------------------------
+
+/**
+ * Worst team picks first. A team stripped of the #1 pick (tanking) drops to the end.
+ * @param {string[]} standings  best -> worst
+ */
+export function draftOrder(standings, { stripTopPick = null } = {}) {
+  const order = [...standings].reverse();
+  if (stripTopPick && order.includes(stripTopPick)) {
+    return [...order.filter((t) => t !== stripTopPick), stripTopPick];
+  }
+  return order;
+}
+
+/** Board investigation from the tanking event: 50% the last-place team loses the top pick. */
+export const tankingVerdict = (random = Math.random) => random() < 0.5;
+
+// ---------------------------------------------------------------------------
+// Who leaves
+// ---------------------------------------------------------------------------
+
+/** Veterans who retire, `perTeam` from each team, leaning toward lower-rated players. Never the career player. */
+export function chooseRetirees(teams, perTeam, { random = Math.random, keep = [] } = {}) {
+  const out = [];
+  for (const [team, ps] of Object.entries(teams)) {
+    const pool = ps.filter((p) => !keep.includes(p.id));
+    for (let i = 0; i < perTeam && pool.length; i++) {
+      const idx = weightedIndex(pool.map((p) => (SCALE.MAX + 5 - p.ovr) ** 2), random);
+      out.push({ team, p: pool.splice(idx, 1)[0] });
+    }
+  }
+  return out;
+}
+
+/** 1-2 CPU veterans entering the FA draft, never two from the same team. */
+export function chooseFaEntrants(teams, { random = Math.random, keep = [], min = OFFSEASON.faEntrants.min, max = OFFSEASON.faEntrants.max } = {}) {
+  const count = min + Math.floor(random() * (max - min + 1));
+  const pool = allPlayers(teams).filter(({ p }) => !keep.includes(p.id));
+  const out = [];
+  while (out.length < count && pool.length) {
+    const pick = pool.splice(Math.floor(random() * pool.length), 1)[0];
+    if (!out.some((x) => x.team === pick.team)) out.push(pick);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Rookies
+// ---------------------------------------------------------------------------
+
+/** Brand-new (fictional) players, a bit below league average with some upside. */
+export function makeRookies(n, { random = Math.random, year = 1, taken = new Set() } = {}) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    let name = '';
+    for (let tries = 0; tries < 50; tries++) {
+      name = `${pickOne(ROOKIE_FIRST, random)} ${pickOne(ROOKIE_LAST, random)}`;
+      if (!taken.has(name)) break;
+    }
+    taken.add(name);
+    const position = pickOne(ROOKIE_POSITIONS, random);
+    const pos = simPosition(position);
+    const pitcher = pos.slots.includes('P') && !pos.wild;
+    const ratings = {
+      contact: clamp(DEFAULTS.noStats + gauss(random) * 7),
+      power: clamp(DEFAULTS.noStats + gauss(random) * 7),
+      speed: clamp(DEFAULTS.noStats + 2 + gauss(random) * 7),
+      range: clamp(DEFAULTS.defense + gauss(random) * 6),
+      arm: clamp(DEFAULTS.defense + gauss(random) * 6),
+      pitch: pitcher ? clamp(DEFAULTS.pitcherNoStats + gauss(random) * 6) : DEFAULTS.nonPitcher
+    };
+    const { ovr, slot } = bestOverall(ratings, pos);
+    out.push({
+      id: `rookie-y${year}-${i + 1}`, name, team: '', position, pos,
+      line: null, computed: { ...ratings }, ratings, edited: new Set(), ovr, bestSlot: slot,
+      rookie: true
+    });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// The draft
+// ---------------------------------------------------------------------------
+
+const hasNatural = (roster, slot) => roster.some((p) => !p.pos.wild && p.pos.slots.includes(slot));
+
+/** CPU pick value: overall, plus a need bump for P/C, plus noise. */
+function pickScore(p, roster, random) {
+  let s = p.ovr + gauss(random) * OFFSEASON.pickNoise;
+  for (const slot of ['P', 'C']) {
+    if (!hasNatural(roster, slot) && !p.pos.wild && p.pos.slots.includes(slot)) s += OFFSEASON.needBonus;
+  }
+  return s;
+}
+
+/**
+ * Teams below their target size pick in order, round after round, until the
+ * pool is empty or everyone is full.
+ * @returns {{ teams, picks: { no, round, team, player, from }[] }}
+ */
+export function runDraft({ teams, pool, order, targets, snake = false, random = Math.random }) {
+  const rosters = cloneTeams(teams);
+  const left = [...pool];
+  const picks = [];
+  let round = 0;
+  while (left.length) {
+    round++;
+    const seq = snake && round % 2 === 0 ? [...order].reverse() : order;
+    let picked = false;
+    for (const team of seq) {
+      if (!left.length) break;
+      if ((rosters[team]?.length || 0) >= (targets[team] ?? Infinity)) continue;
+      const scores = left.map((x) => pickScore(x.player, rosters[team] || [], random));
+      const best = scores.indexOf(Math.max(...scores));
+      const { player, from } = left.splice(best, 1)[0];
+      const signed = { ...player, team };
+      (rosters[team] ||= []).push(signed);
+      picks.push({ no: picks.length + 1, round, team, player: signed, from });
+      picked = true;
+    }
+    if (!picked) break;   // everyone full; leftovers go unsigned
+  }
+  return { teams: rosters, picks, unsigned: left.map((x) => x.player) };
+}
+
+/**
+ * The whole offseason roster shuffle.
+ * @param {object} args
+ * @param {object} args.teams          { [team]: player[] }
+ * @param {string[]} args.standings    best -> worst
+ * @param {string} args.careerId       the career player's id
+ * @param {boolean} [args.careerDeclared]  he chose "Enter the FA draft"
+ * @param {boolean} [args.redraft]     board called a full redraft (and it wasn't cancelled)
+ * @param {string}  [args.stripTopPick] team that lost the #1 pick for tanking
+ * @param {number}  [args.year]        career season number, for rookie ids
+ * @returns {{ teams, picks, retired, faEntrants, rookies, careerTeam, careerPick, redraft }}
+ */
+export function runOffseason({ teams, standings, careerId, careerDeclared = false, redraft = false, stripTopPick = null, year = 1, random = Math.random }) {
+  const order = draftOrder(standings, { stripTopPick });
+  const targets = Object.fromEntries(Object.entries(teams).map(([t, ps]) => [t, ps.length]));
+  const keep = [careerId];
+  const taken = new Set(allPlayers(teams).map(({ p }) => p.name));
+
+  // Retirements + rookies happen either way (same count, so roster sizes hold).
+  const working = cloneTeams(teams);
+  const retired = chooseRetirees(working, OFFSEASON.retirementsPerTeam, { random, keep });
+  retired.forEach(({ team, p }) => removeFrom(working, team, p.id));
+  const rookies = makeRookies(retired.length, { random, year, taken });
+
+  let pool;
+  let faEntrants = [];
+  if (redraft) {
+    // Everyone back in the pool; snake draft so it stays fair.
+    pool = allPlayers(working).map(({ team, p }) => ({ player: p, from: team }));
+    for (const t of Object.keys(working)) working[t] = [];
+  } else {
+    faEntrants = chooseFaEntrants(working, { random, keep });
+    if (careerDeclared) {
+      const me = allPlayers(working).find(({ p }) => p.id === careerId);
+      if (me) faEntrants.push(me);
+    }
+    faEntrants.forEach(({ team, p }) => removeFrom(working, team, p.id));
+    pool = faEntrants.map(({ team, p }) => ({ player: p, from: team }));
+  }
+  rookies.forEach((r) => pool.push({ player: r, from: null }));
+
+  const result = runDraft({ teams: working, pool, order, targets, snake: redraft, random });
+  const careerPick = result.picks.find((x) => x.player.id === careerId) || null;
+  const careerTeam = Object.entries(result.teams).find(([, ps]) => ps.some((p) => p.id === careerId))?.[0] || null;
+
+  return {
+    teams: result.teams,
+    picks: result.picks,
+    unsigned: result.unsigned,
+    retired,
+    faEntrants,
+    rookies,
+    careerTeam,
+    careerPick,
+    redraft
+  };
+}
