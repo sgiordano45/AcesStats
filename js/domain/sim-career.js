@@ -378,6 +378,7 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     vars: {},                // words remembered for event text ({veggie}, {mascot}, ...)
     mascot: '',              // the team mascot ('eggplant' | 'zucchini' | 'carrot') once he arrives
     trainReady: true,        // one training session between games
+    lastDrill: '',           // the drill done last time (can't repeat it right away)
     skip: 0,                 // training sessions lost to events
     captain: false,          // named captain: picks his own batting spot
     batSpot: 0,              // 0 = the computer decides

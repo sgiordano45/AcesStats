@@ -125,7 +125,9 @@ function trainingCard(c) {
   }
   return `<section class="aces-card cr-card"><h3 class="cr-h3">Training · 1 session ready</h3>
     <p class="cr-muted cr-small">Pick one. The skill drills earn up to 3 points; team bonding raises team vibes instead.</p>
-    <div class="cr-drills">${Object.entries(DRILLS).map(([k, d]) => `<button type="button" class="aces-btn cr-drill" data-drill="${k}"><strong>${esc(d.label)}</strong><span>${esc(d.blurb)}</span></button>`).join('')}</div>
+    <div class="cr-drills">${Object.entries(DRILLS).map(([k, d]) => (k === c.lastDrill
+      ? `<button type="button" class="aces-btn cr-drill" disabled><strong>${esc(d.label)}</strong><span>You did this one last time. Mix it up.</span></button>`
+      : `<button type="button" class="aces-btn cr-drill" data-drill="${k}"><strong>${esc(d.label)}</strong><span>${esc(d.blurb)}</span></button>`)).join('')}</div>
   </section>`;
 }
 
@@ -876,6 +878,7 @@ async function finishDrill(k, score, detail) {
     tiles = `<div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div><div class="cr-tile"><b>${c.points}</b><span>Points to spend</span></div>`;
   }
   c.trainReady = false;
+  c.lastDrill = k;   // can't run the same drill twice in a row
   await save();
   drillShell(k, `<p class="cr-msg"><strong>${esc(detail)}</strong></p>
     <div class="cr-tiles is-two">${tiles}</div>
@@ -884,7 +887,7 @@ async function finishDrill(k, score, detail) {
 }
 
 function startDrill(k) {
-  if (!C.career.trainReady) return;
+  if (!C.career.trainReady || k === C.career.lastDrill) return;
   if (k === 'bases') return drillBases();
   if (k === 'vibes') return drillVibes();
   const reps = k === 'cage' ? 5 : 3;
