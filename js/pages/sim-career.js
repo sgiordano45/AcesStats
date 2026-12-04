@@ -24,7 +24,7 @@ import { bestNine, showUp, rotationPlan, fieldSlots } from '../domain/sim-teams.
 import {
   CALENDAR, calendarStop, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
-  DRILLS, drillPoints, ratingCost, trainable, effectiveRatings, afterGame,
+  DRILLS, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, trainable, effectiveRatings, afterGame,
   EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen
 } from '../domain/sim-career.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
@@ -87,6 +87,7 @@ const TEMP_WORD = { timing: 'Timing' };
 function statusChips(c) {
   const chips = [];
   if (c.mood) chips.push(`<span class="cr-chip ${c.mood > 0 ? 'is-up' : 'is-down'}">Mood ${c.mood > 0 ? '+' : ''}${c.mood}</span>`);
+  if (c.vibes) chips.push(`<span class="cr-chip ${c.vibes > 0 ? 'is-up' : 'is-down'}" title="Your teammates hit a little ${c.vibes > 0 ? 'better' : 'worse'}">Team vibes ${c.vibes > 0 ? '+' : ''}${c.vibes}</span>`);
   for (const t of c.temps || []) {
     chips.push(`<span class="cr-chip ${t.amount > 0 ? 'is-up' : 'is-down'}">${esc(TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat)} ${t.amount > 0 ? '+' : ''}${t.amount} · ${t.games} game${t.games === 1 ? '' : 's'}</span>`);
   }
@@ -121,7 +122,7 @@ function trainingCard(c) {
       <p class="cr-muted">${c.skip > 0 ? 'Your next session got eaten up. ' : ''}You get one session between games. Play your next game to train again.</p></section>`;
   }
   return `<section class="aces-card cr-card"><h3 class="cr-h3">Training · 1 session ready</h3>
-    <p class="cr-muted cr-small">Pick a drill. Earn up to 3 points.</p>
+    <p class="cr-muted cr-small">Pick one. The skill drills earn up to 3 points; team bonding raises team vibes instead.</p>
     <div class="cr-drills">${Object.entries(DRILLS).map(([k, d]) => `<button type="button" class="aces-btn cr-drill" data-drill="${k}"><strong>${esc(d.label)}</strong><span>${esc(d.blurb)}</span></button>`).join('')}</div>
   </section>`;
 }
@@ -331,7 +332,14 @@ function me() {
 function rosterOf(key) {
   const c = C.career;
   const ps = C.pool.players.filter((p) => String(p.team).toLowerCase() === key && p.id !== c.playerId);
-  return key === c.team ? [me(), ...ps] : ps;
+  if (key !== c.team) return ps;
+  // Team vibes lift (or sink) your teammates' hitting a little.
+  const v = c.vibes || 0;
+  const mates = v ? ps.map((p) => ({
+    ...p,
+    ratings: Object.fromEntries(Object.entries(p.ratings).map(([k, r]) => [k, VIBES_PER_STEP[k] ? Math.max(20, Math.min(80, r + v * VIBES_PER_STEP[k])) : r]))
+  })) : ps;
+  return [me(), ...mates];
 }
 
 function sideFor(key, { mine = false, late = false } = {}) {
@@ -711,10 +719,12 @@ function finishGame() {
 // Event cards
 // ---------------------------------------------------------------------------
 
-function effectsText(eff = {}, inGame = false) {
+function effectsText(eff = {}, inGame = false, vars = {}) {
   const out = [];
   if (eff.points) out.push(`${eff.points > 0 ? '+' : ''}${eff.points} point${Math.abs(eff.points) === 1 ? '' : 's'}`);
   if (eff.mood) out.push(`Mood ${eff.mood > 0 ? '+' : ''}${eff.mood}`);
+  if (eff.teamMood) out.push(`Team vibes ${eff.teamMood > 0 ? '+' : ''}${eff.teamMood}`);
+  for (const t of (inGame && eff.teammateTemp) || []) out.push(`${vars.teammate || 'Teammate'}: ${RATING_LABELS[t.stat] || t.stat} +${t.amount} this game`);
   for (const t of eff.temp || []) {
     const name = TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat;
     const when = t.games === 0 ? (inGame ? 'the rest of this game' : 'next game') : `${t.games} game${t.games === 1 ? '' : 's'}`;
@@ -734,11 +744,12 @@ function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
   el.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => {
     const ch = ev.choices[Number(b.dataset.choice)];
     const c = C.career;
-    const { special, nowTemps } = applyEffects(c, ch.effects || {}, { inGame: !!game });
+    const { special, nowTemps, teammateTemps } = applyEffects(c, ch.effects || {}, { inGame: !!game });
     markSeen(c, ev.id);
     const notes = [runSpecial(ev.special, { game, ctx }), runSpecial(special, { game, ctx })].filter(Boolean);
     if (game) nowTemps.forEach((t) => applyNow(game, t));
-    const fx = effectsText(ch.effects, !!game);
+    if (game && ctx.teammateId) teammateTemps.forEach((t) => applyNow(game, t, ctx.teammateId));
+    const fx = effectsText(ch.effects, !!game, vars);
     el.innerHTML = `<p class="cr-kicker">${game ? 'During the game' : 'Between games'}</p>
       <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
       <p><strong>${esc(fillText(ch.label, vars))}.</strong> ${esc(fillText(ch.result, vars))}</p>
@@ -750,10 +761,10 @@ function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
   }));
 }
 
-/** A boost that lasts the rest of this game. */
-function applyNow(g, t) {
-  if (t.stat === 'timing') { g.career.timing = (g.career.timing || 0) + t.amount; return; }
-  const r = myTeam(g).roster[C.career.playerId]?.ratings;
+/** A boost that lasts the rest of this game (for you, or for teammate `who`). */
+function applyNow(g, t, who = C.career.playerId) {
+  if (t.stat === 'timing' && who === C.career.playerId) { g.career.timing = (g.career.timing || 0) + t.amount; return; }
+  const r = myTeam(g).roster[who]?.ratings;
   if (r && r[t.stat] != null) r[t.stat] = Math.max(20, Math.min(80, r[t.stat] + t.amount));
 }
 
@@ -807,7 +818,7 @@ function runSpecial(name, { game = null, ctx = {} } = {}) {
 function drillShell(k, body) {
   const d = DRILLS[k];
   $('crGame').innerHTML = `<section class="aces-card cr-card">
-    <p class="cr-kicker">Training · ${esc(RATING_LABELS[d.stat])} drill</p>
+    <p class="cr-kicker">Training · ${esc(d.stat === 'team' ? 'Team vibes' : `${RATING_LABELS[d.stat]} drill`)}</p>
     <h2 class="aces-card-title">${esc(d.label)}</h2>
     <p class="cr-muted">${esc(d.blurb)}</p>
     ${body}
@@ -817,12 +828,22 @@ function drillShell(k, body) {
 
 async function finishDrill(k, score, detail) {
   const c = C.career;
-  const pts = drillPoints(score);
-  c.points += pts;
+  let tiles;
+  if (k === 'vibes') {
+    const gain = vibesGain(score);
+    const before = c.vibes || 0;
+    c.vibes = Math.max(-2, Math.min(2, before + gain));
+    if (gain) c.vibesClock = 0;
+    tiles = `<div class="cr-tile"><b>${gain ? `+${c.vibes - before}` : '0'}</b><span>Team vibes gained</span></div><div class="cr-tile"><b>${c.vibes > 0 ? '+' : ''}${c.vibes}</b><span>Team vibes now</span></div>`;
+  } else {
+    const pts = drillPoints(score);
+    c.points += pts;
+    tiles = `<div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div><div class="cr-tile"><b>${c.points}</b><span>Points to spend</span></div>`;
+  }
   c.trainReady = false;
   await save();
   drillShell(k, `<p class="cr-msg"><strong>${esc(detail)}</strong></p>
-    <div class="cr-tiles is-two"><div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div><div class="cr-tile"><b>${c.points}</b><span>Points to spend</span></div></div>
+    <div class="cr-tiles is-two">${tiles}</div>
     <button type="button" class="aces-btn is-primary cr-wide" id="crBack">Back to career</button>`);
   $('crBack').addEventListener('click', renderHub);
 }
@@ -830,6 +851,7 @@ async function finishDrill(k, score, detail) {
 function startDrill(k) {
   if (!C.career.trainReady) return;
   if (k === 'bases') return drillBases();
+  if (k === 'vibes') return drillVibes();
   const reps = k === 'cage' ? 5 : 3;
   const ms = k === 'cage' ? 1100 : 900;
   const WIN = [42, 58];
@@ -887,6 +909,54 @@ function startDrill(k) {
     live = true;
     $('crSwing').textContent = k === 'cage' ? 'Swing' : 'Stop';
     raf = requestAnimationFrame(frame);
+  });
+}
+
+// Team bonding: messages pop into the group chat one at a time. Tap the good
+// vibes; let the drama scroll by.
+const CHAT_GOOD = [
+  'Who\'s bringing the cooler Sunday?', 'Great game boys', 'Wings after?', 'That diving catch tho',
+  'See everyone at Senior Field', 'Happy birthday Mike!', 'Rain check, same time next week', 'Pick-up game Saturday, who\'s in?',
+  'Shoutout to the scorekeeper', 'Big win, first round\'s on me'
+];
+const CHAT_DRAMA = [
+  'Actually the ump was right', 'Can we talk about the batting order', 'Reply-all: dues are late',
+  'Who keeps leaving the bats out', 'Hot take incoming', 'Not to start anything but...',
+  'Re: re: re: the rainout', 'Per my last message'
+];
+function drillVibes() {
+  const N = 8;
+  const SHOW_MS = 1300;
+  const deck = Array.from({ length: N }, () => (Math.random() < 0.55 ? { good: true, text: CHAT_GOOD[Math.floor(Math.random() * CHAT_GOOD.length)] } : { good: false, text: CHAT_DRAMA[Math.floor(Math.random() * CHAT_DRAMA.length)] }));
+  let i = -1;
+  let right = 0;
+  let tapped = false;
+  let timer = 0;
+  drillShell('vibes', `
+    <div class="cr-chat" id="crChat" aria-live="polite"><span class="cr-muted">The group chat is quiet...</span></div>
+    <p class="cr-msg" id="crMsg">${N} messages. Tap the good ones. Let the drama go.</p>
+    <button type="button" class="aces-btn is-primary cr-swing" id="crSwing">Open the chat</button>`);
+  const next = () => {
+    if (i >= 0) right += (deck[i].good === tapped) ? 1 : 0;
+    i += 1;
+    tapped = false;
+    if (i >= N) {
+      clearTimeout(timer);
+      $('crSwing').disabled = true;
+      $('crChat').innerHTML = '<span class="cr-muted">The chat goes quiet.</span>';
+      setTimeout(() => finishDrill('vibes', right / N, `${right} of ${N} handled right.`), 600);
+      return;
+    }
+    $('crChat').innerHTML = `<div class="cr-bubble">${esc(deck[i].text)}</div>`;
+    $('crMsg').textContent = `Message ${i + 1} of ${N}`;
+    timer = setTimeout(next, SHOW_MS);
+  };
+  $('crSwing').addEventListener('click', () => {
+    if (i < 0) { $('crSwing').textContent = 'Good vibes!'; next(); return; }
+    if (i >= N || tapped) return;
+    tapped = true;
+    const b = $('crChat').querySelector('.cr-bubble');
+    if (b) b.classList.add(deck[i].good ? 'is-good' : 'is-bad');
   });
 }
 
@@ -957,7 +1027,7 @@ if (!user) {
     C.byId = new Map(C.pool.players.map((p) => [p.id, p]));
     if (C.career) {
       const c = C.career;
-      c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0;
+      c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
       c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
       if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
     }

@@ -20,6 +20,8 @@
 // effects (all optional):
 //   points: n                          training points (+/-)
 //   mood: n                            mood delta; mood runs -2..+2 and widens/narrows the timing window
+//   teamMood: n                        team vibes delta (-2..+2): your teammates hit a little better or worse
+//   teammateTemp: [{ stat, amount }]   in-game: a boost for the teammate the card is about, rest of this game
 //   temp: [{ stat, amount, games }]    temporary change for the next N games (games: 0 = rest of this game)
 //                                      contact/power/speed/range/arm/pitch are 20-80 ratings (use ~3-5);
 //                                      timing is career-mode only, in mood-style steps (-2..+2)
@@ -331,12 +333,17 @@ export const CAREER_EVENTS = [
     phase: 'ingame',
     trigger: 'afterTeammateAtBat',
     title: 'He Bunted.',
+    // Bunting is an automatic out in the Aces, so this only follows an out.
     texts: [
-      { kinds: ['GO', 'FC', 'DP', '1B', 'E'], text: '{teammate} squared around and bunted. In a men\'s softball game. Both dugouts are silent.' }
+      { kinds: ['GO', 'PO'], text: '{teammate} squared around and bunted. In men\'s softball. Everyone knows you can\'t bunt in softball. Automatic out. Has he lost his mind? Both dugouts are silent.' },
+      { kinds: ['GO', 'PO'], text: '{teammate} just bunted. On purpose. It\'s an automatic out, it has always been an automatic out, and he did it anyway. Somebody check on him.' },
+      { kinds: ['GO', 'PO'], text: 'Nobody saw it coming, because nobody has ever been crazy enough to try it: {teammate} laid down a bunt. Automatic out. He\'s jogging back to the dugout like nothing happened.' }
     ],
     choices: [
-      { label: 'Slow clap', result: 'The other team starts clapping too. He will never live this down.', effects: { mood: 1 } },
-      { label: 'Silent treatment', result: 'He knows what he did.', effects: { temp: [{ stat: 'power', amount: 5, games: 0 }] } }
+      { label: 'Roast him', result: 'The group chat gives him a new nickname. It is not flattering. It will outlive us all. Hilarious, but the dugout gets a little tense.', effects: { mood: 1, teamMood: -1 } },
+      { label: 'Slow clap', result: 'The other team starts clapping too. Everyone is laughing, including him. Mostly.', effects: { mood: 1 } },
+      { label: 'Silent treatment', result: 'He knows what he did. You channel it into your next swing.', effects: { temp: [{ stat: 'power', amount: 5, games: 0 }] } },
+      { label: 'Defend him', result: '"It caught them totally off guard!" Nobody buys it, but the dugout stays loose, and he looks like he wants to make it up to everyone.', effects: { teamMood: 1, teammateTemp: [{ stat: 'contact', amount: 5 }] } }
     ]
   },
 

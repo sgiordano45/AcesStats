@@ -152,8 +152,16 @@ export function gamePoints(box, won) {
 export const DRILLS = Object.freeze({
   cage: { label: 'Cage work', blurb: 'Five pitches. Stop the needle in the green for each one.', stat: 'contact' },
   tee: { label: 'Tee work', blurb: 'Three swings. Stop the power meter as close to full as you can.', stat: 'power' },
-  bases: { label: 'Baserunning', blurb: 'Tap as fast as you can for five seconds.', stat: 'speed' }
+  bases: { label: 'Baserunning', blurb: 'Tap as fast as you can for five seconds.', stat: 'speed' },
+  vibes: { label: 'Team bonding', blurb: 'Keep the group chat positive: tap the good vibes, let the drama scroll by. Raises team vibes instead of earning points.', stat: 'team' }
 });
+
+/** Team vibes from a bonding score (0-1). */
+export const vibesGain = (score) => (score >= 0.9 ? 2 : score >= 0.6 ? 1 : 0);
+
+/** What team vibes do for your teammates (not you): rating points per step. */
+export const VIBES_PER_STEP = Object.freeze({ contact: 2, power: 2 });
+export const VIBES_DRIFT_GAMES = 3;   // vibes ease one step back toward even every 3 games
 
 /** Points from a drill score (0-1). */
 export const drillPoints = (score) => (score >= 0.9 ? 3 : score >= 0.6 ? 2 : score >= 0.3 ? 1 : 0);
@@ -185,10 +193,15 @@ export function effectiveRatings(ratings, temps = []) {
   return { ratings: out, timing };
 }
 
-/** After a game: boosts tick down, mood drifts one step back toward even. */
+/** After a game: boosts tick down, mood drifts one step back toward even, team vibes more slowly. */
 export function afterGame(c) {
   c.temps = (c.temps || []).map((t) => ({ ...t, games: t.games - 1 })).filter((t) => t.games > 0);
   c.mood = c.mood > 0 ? c.mood - 1 : c.mood < 0 ? c.mood + 1 : 0;
+  c.vibesClock = (c.vibesClock || 0) + 1;
+  if (c.vibes && c.vibesClock >= VIBES_DRIFT_GAMES) {
+    c.vibes += c.vibes > 0 ? -1 : 1;
+    c.vibesClock = 0;
+  }
   if (c.skip > 0) { c.skip -= 1; c.trainReady = false; } else c.trainReady = true;
 }
 
@@ -267,6 +280,7 @@ export function applyEffects(c, eff = {}, { inGame = false } = {}) {
   const nowTemps = [];
   if (eff.points) c.points = Math.max(0, (c.points || 0) + eff.points);
   if (eff.mood) c.mood = clampMood((c.mood || 0) + eff.mood);
+  if (eff.teamMood) { c.vibes = clampMood((c.vibes || 0) + eff.teamMood); c.vibesClock = 0; }
   for (const t of eff.temp || []) {
     if (t.games === 0) { if (inGame) nowTemps.push(t); }
     else c.temps = [...(c.temps || []), { ...t }];
@@ -276,7 +290,7 @@ export function applyEffects(c, eff = {}, { inGame = false } = {}) {
     if (c.trainReady) { c.trainReady = false; c.skip -= 1; }
   }
   if (eff.setFlag) c.flags = { ...(c.flags || {}), [eff.setFlag]: true };
-  return { special: eff.special || null, nowTemps };
+  return { special: eff.special || null, nowTemps, teammateTemps: inGame ? (eff.teammateTemp || []) : [] };
 }
 
 /** Mark an event as seen (for oncePerCareer). */
@@ -304,6 +318,8 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     seasons: [],             // finished seasons: { year, label, team, record, line }
     points: 0,
     mood: 0,
+    vibes: 0,                // team vibes (-2..+2): teammates hit a little better or worse
+    vibesClock: 0,
     temps: [],
     flags: {},
     seen: [],                // event ids already shown (oncePerCareer)
