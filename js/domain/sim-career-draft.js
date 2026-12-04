@@ -1,7 +1,8 @@
 // js/domain/sim-career-draft.js
 // Backyard Aces Softball - Career Mode offseason: retirements, rookies,
 // the FA draft (1-2 veterans change teams each year, plus the career
-// player if he declares), and the full redraft when the board calls one.
+// player if he declares), expansion teams, and the full redraft when the
+// board calls one. Only teams with open roster spots pick, worst record first.
 //
 // Pure functions, no Firebase. Teams are plain objects:
 //   teams: { [teamName]: player[] }   player shape from buildPool() in sim-ratings.js
@@ -10,10 +11,12 @@
 import { simPosition, bestOverall, SCALE, DEFAULTS } from './sim-ratings.js';
 
 export const OFFSEASON = Object.freeze({
-  retirementsPerTeam: 1,          // each team loses one veteran a year (leans toward lower-rated guys)...
-                                  // ...and the same number of rookies enter, so roster sizes hold and
-                                  // every team picks in round 1, worst record first
-  faEntrants: { min: 1, max: 2 }, // CPU veterans who enter the FA draft
+  departures: { min: 5, max: 10 }, // players league-wide who don't come back (leans toward lower-rated guys);
+                                   // the same number of rookies enter, so roster sizes hold
+  faEntrants: { min: 1, max: 2 },  // CPU veterans who enter the FA draft
+  expansion: {
+    faEntrants: { min: 3, max: 5 } // in an expansion year, more veterans jump into the FA draft
+  },
   pickNoise: 4,                   // randomness in CPU picks (ovr points)
   needBonus: 6                    // bump for a P or C when a team has none
 });
@@ -77,18 +80,18 @@ export const tankingVerdict = (random = Math.random) => random() < 0.5;
 // Who leaves
 // ---------------------------------------------------------------------------
 
-/** Veterans who retire, `perTeam` from each team, leaning toward lower-rated players. Never the career player. */
-export function chooseRetirees(teams, perTeam, { random = Math.random, keep = [] } = {}) {
+/** Players who don't come back, league-wide, leaning toward lower-rated players. Never the career player. */
+export function chooseRetirees(teams, n, { random = Math.random, keep = [] } = {}) {
+  const pool = allPlayers(teams).filter(({ p }) => !keep.includes(p.id));
   const out = [];
-  for (const [team, ps] of Object.entries(teams)) {
-    const pool = ps.filter((p) => !keep.includes(p.id));
-    for (let i = 0; i < perTeam && pool.length; i++) {
-      const idx = weightedIndex(pool.map((p) => (SCALE.MAX + 5 - p.ovr) ** 2), random);
-      out.push({ team, p: pool.splice(idx, 1)[0] });
-    }
+  for (let i = 0; i < n && pool.length; i++) {
+    const idx = weightedIndex(pool.map(({ p }) => (SCALE.MAX + 5 - p.ovr) ** 2), random);
+    out.push(pool.splice(idx, 1)[0]);
   }
   return out;
 }
+
+const between = ({ min, max }, random) => min + Math.floor(random() * (max - min + 1));
 
 /** 1-2 CPU veterans entering the FA draft, never two from the same team. */
 export function chooseFaEntrants(teams, { random = Math.random, keep = [], min = OFFSEASON.faEntrants.min, max = OFFSEASON.faEntrants.max } = {}) {
@@ -191,20 +194,31 @@ export function runDraft({ teams, pool, order, targets, snake = false, random = 
  * @param {boolean} [args.careerDeclared]  he chose "Enter the FA draft"
  * @param {boolean} [args.redraft]     board called a full redraft (and it wasn't cancelled)
  * @param {string}  [args.stripTopPick] team that lost the #1 pick for tanking
+ * @param {string}  [args.expansion]   name of a new team joining this offseason (picks first each round)
  * @param {number}  [args.year]        career season number, for rookie ids
  * @returns {{ teams, picks, retired, faEntrants, rookies, careerTeam, careerPick, redraft }}
  */
-export function runOffseason({ teams, standings, careerId, careerDeclared = false, redraft = false, stripTopPick = null, year = 1, random = Math.random }) {
+export function runOffseason({ teams, standings, careerId, careerDeclared = false, redraft = false, stripTopPick = null, expansion = null, year = 1, random = Math.random }) {
   const order = draftOrder(standings, { stripTopPick });
   const targets = Object.fromEntries(Object.entries(teams).map(([t, ps]) => [t, ps.length]));
   const keep = [careerId];
   const taken = new Set(allPlayers(teams).map(({ p }) => p.name));
-
-  // Retirements + rookies happen either way (same count, so roster sizes hold).
   const working = cloneTeams(teams);
-  const retired = chooseRetirees(working, OFFSEASON.retirementsPerTeam, { random, keep });
+
+  // An expansion team starts empty, sized like a typical roster, and picks first each round.
+  let expansionSize = 0;
+  if (expansion && !working[expansion]) {
+    const sizes = Object.values(teams).map((ps) => ps.length).sort((a, b) => a - b);
+    expansionSize = sizes[Math.floor(sizes.length / 2)] || 0;
+    working[expansion] = [];
+    targets[expansion] = expansionSize;
+    order.unshift(expansion);
+  }
+
+  // Players who don't come back are replaced by rookies; the expansion roster is
+  // filled by its extra FA veterans plus more rookies, so every open spot gets filled.
+  const retired = chooseRetirees(working, between(OFFSEASON.departures, random), { random, keep });
   retired.forEach(({ team, p }) => removeFrom(working, team, p.id));
-  const rookies = makeRookies(retired.length, { random, year, taken });
 
   let pool;
   let faEntrants = [];
@@ -213,7 +227,8 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
     pool = allPlayers(working).map(({ team, p }) => ({ player: p, from: team }));
     for (const t of Object.keys(working)) working[t] = [];
   } else {
-    faEntrants = chooseFaEntrants(working, { random, keep });
+    const range = expansionSize ? OFFSEASON.expansion.faEntrants : OFFSEASON.faEntrants;
+    faEntrants = chooseFaEntrants(working, { random, keep, ...range });
     if (careerDeclared) {
       const me = allPlayers(working).find(({ p }) => p.id === careerId);
       if (me) faEntrants.push(me);
@@ -221,6 +236,8 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
     faEntrants.forEach(({ team, p }) => removeFrom(working, team, p.id));
     pool = faEntrants.map(({ team, p }) => ({ player: p, from: team }));
   }
+  const openSpots = Object.entries(targets).reduce((n, [t, size]) => n + Math.max(0, size - working[t].length), 0);
+  const rookies = makeRookies(Math.max(0, openSpots - pool.length), { random, year, taken });
   rookies.forEach((r) => pool.push({ player: r, from: null }));
 
   const result = runDraft({ teams: working, pool, order, targets, snake: redraft, random });
@@ -236,6 +253,7 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
     rookies,
     careerTeam,
     careerPick,
-    redraft
+    redraft,
+    expansion: expansionSize ? expansion : null
   };
 }

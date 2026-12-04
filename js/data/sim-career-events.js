@@ -92,15 +92,16 @@ export const CAREER_EVENTS = [
   },
 
   {
-    id: 'new-teams',
+    id: 'expansion',
     phase: 'offseason',
     step: 'events',
     oncePerCareer: true,
+    weight: 0.5,
     title: 'Expansion!',
-    text: 'New teams have been added to the league. Fresh faces, fresh jerseys, nobody knows where they like to hit it yet.',
+    text: 'The league is adding a 12th team. They need a whole roster: expect a wave of new players, and a few veterans jumping ship in the FA draft.',
     choices: [
-      { label: 'Scout the new guys', result: 'You watch their pickup video twice. Knowledge is power.', effects: { points: 2, special: 'addNewTeams' } },
-      { label: 'Welcome them with a beatdown', result: 'You circle their games on the schedule.', effects: { temp: [{ stat: 'power', amount: 5, games: 3 }], special: 'addNewTeams' } }
+      { label: 'Scout the new guys', result: 'You watch their pickup video twice. Knowledge is power.', effects: { points: 2, special: 'addExpansionTeam' } },
+      { label: 'Welcome them with a beatdown', result: 'You circle their games on the schedule.', effects: { temp: [{ stat: 'power', amount: 5, games: 3 }], special: 'addExpansionTeam' } }
     ]
   },
 
@@ -381,7 +382,7 @@ export const CAREER_EVENTS = [
 // cancelRedraft      - undo a pending redraft; the normal FA draft still runs
 // aceys              - pick an award from season stats (MVP, Batting Title, Iron Man, etc.)
 // boardMember        - add "Board" tag on the career card
-// addNewTeams        - add expansion opponents to next season's schedule
+// addExpansionTeam   - a 12th team joins: runOffseason({ expansion }) builds its roster in the FA draft
 // leagueSpeedDown    - all opponent speed ratings -5 for the season
 // addSofaKings       - add the Sofa Kings (boss team) to next season's schedule
 // superTeam          - move your team's best player to a new stacked opponent
