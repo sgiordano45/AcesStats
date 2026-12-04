@@ -17,7 +17,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 
 export const CALENDAR = Object.freeze([
   { key: 'summer', kind: 'season', format: 'summer', games: 20, label: 'Summer' },
-  { key: 'short', kind: 'offseason', label: 'Short offseason', steps: ['aceys', 'events', 'preDraft'] },
+  { key: 'short', kind: 'offseason', label: 'Short offseason', steps: ['aceys', 'events', 'preDraft', 'faDecision', 'draft'] },
   { key: 'fall', kind: 'season', format: 'fall', games: 12, label: 'Fall' },
   { key: 'long', kind: 'offseason', label: 'Long offseason', steps: ['events', 'preDraft', 'faDecision', 'draft'] }
 ]);
@@ -361,6 +361,30 @@ export function markSeen(c, id) {
   c.seen = [...new Set([...(c.seen || []), id])];
 }
 
+// ---------------------------------------------------------------------------
+// The Aceys (after the summer season)
+// ---------------------------------------------------------------------------
+
+export const FUN_AWARDS = Object.freeze([
+  'Most Likely to Bring the Cooler', 'Best Dugout Snacks', 'Most Creative Excuse for Being Late',
+  'Loudest Dugout Chatter', 'Best Socks'
+]);
+
+/**
+ * Your Aceys award from your summer line, or a joke award.
+ * @returns {{ name, points, real: boolean }}
+ */
+export function aceysAward(line = {}, games = 20, random = Math.random) {
+  const ab = line.ab || 0;
+  const ba = ab ? line.h / ab : 0;
+  const xbh = (line.d || 0) + (line.t || 0) + (line.hr || 0);
+  if (ab >= 30 && ba >= 0.65 && (line.r || 0) >= games * 0.7) return { name: 'Aces MVP', points: 5, real: true };
+  if (ab >= 30 && ba >= 0.6) return { name: 'Batting Title', points: 4, real: true };
+  if (xbh >= Math.max(6, games * 0.4)) return { name: 'Slugger of the Year', points: 4, real: true };
+  if ((line.rbi || 0) >= games) return { name: 'RBI King', points: 3, real: true };
+  return { name: FUN_AWARDS[Math.floor(random() * FUN_AWARDS.length)], points: 0, real: false };
+}
+
 /** A brand-new career. player: a pool player; team: team key (lowercase). */
 export function newCareer({ player, team, teamName, random = Math.random }) {
   return {
@@ -381,6 +405,12 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     seasons: [],             // finished seasons: { year, label, team, record, line, playoffs }
     playoffs: null,          // the playoff run in progress (js/domain/sim-career-playoffs.js)
     titles: 0,               // championships won
+    off: null,               // the offseason in progress: { steps, i, queue, redraft, declared, ... }
+    league: null,            // once there's been a draft: { rosters: { team: [ids] }, extra: { id: player }, colors }
+    lastStandings: [],       // last season's final standings, team keys best first (draft order)
+    mods: {},                // league changes: { oppSpeed }
+    rival: '',               // the super team (revenge games)
+    awards: [],              // Aceys won: { year, name }
     points: 0,               // general points (games, events): spend on any rating
     skillPts: {},            // drill points, only for their own rating: { contact, power, speed }
     mood: 0,

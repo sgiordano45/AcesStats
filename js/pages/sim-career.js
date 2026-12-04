@@ -10,13 +10,17 @@
 // spent on ratings, and event cards (js/data/sim-career-events.js); some
 // cards fire during games. After the regular season: playoffs
 // (js/domain/sim-career-playoffs.js, the real bracket shapes from
-// js/pages/playoffs-format.js). Not built yet: the offseason (Aceys, FA draft);
-// it's a pass-through for now.
+// js/pages/playoffs-format.js). Then the offseason: the Aceys after summer,
+// offseason event cards, and the draft after every season (players who don't
+// come back, rookies, the FA draft, expansion, the occasional full redraft;
+// js/domain/sim-career-draft.js). After the first draft the career keeps its
+// own league rosters (career.league).
 
 import { initPage, pageReady } from '../core/app.js';
 import { loadSimPool } from '../data/sim.js';
 import { loadCareer, saveCareer, deleteCareer } from '../data/sim-career.js';
-import { RATING_KEYS, RATING_ABBR, RATING_LABELS, positionTag, leagueSummary, reviveLeague, formatOf } from '../domain/sim-ratings.js';
+import { RATING_KEYS, RATING_ABBR, RATING_LABELS, positionTag, leagueSummary, reviveLeague, formatOf, bestOverall, BOSS } from '../domain/sim-ratings.js';
+import { runOffseason, pickExpansionTeam } from '../domain/sim-career-draft.js';
 import { CAREER_EVENTS } from '../data/sim-career-events.js';
 import {
   makeTeam, newGame, planPA, commitPA, autoPA, paOdds, simToEnd,
@@ -28,7 +32,7 @@ import {
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, effectiveRatings, afterGame,
   EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
-  CHAIN_ODDS, advanceChain, resetEndedChains
+  CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward
 } from '../domain/sim-career.js';
 import { MASCOTS, mountMascot } from '../features/sim/mascot.js';
 import { generateDouble, generateBracket, ROUND_KEYS } from './playoffs-format.js';
@@ -45,7 +49,7 @@ const TEAM_HEX = {
   green: '#2d7d32', gold: '#CFB53B', carolina: '#4b9cd3', teal: '#008080', black: '#1a1a1a', purple: '#7b1fa2',
   army: '#654321', silver: '#757575', orange: '#f57c00', blue: '#1976d2', red: '#d32f2f', white: '#343a40'
 };
-const colorOf = (key) => TEAM_HEX[String(key).toLowerCase()] || '#5b6770';
+const colorOf = (key) => C.career?.league?.colors?.[String(key).toLowerCase()] || TEAM_HEX[String(key).toLowerCase()] || '#5b6770';
 const capWords = (s) => String(s).replace(/\b\w/g, (ch) => ch.toUpperCase());
 const swatch = (key) => `<span class="cr-swatch" style="background:${esc(colorOf(key))}"></span>`;
 
@@ -60,7 +64,51 @@ const C = {
 
 const stop = () => calendarStop(C.career.stop);
 const fmt = () => formatOf(stop().format || 'fall');
-const teamKeys = () => [...new Set(C.pool.players.map((p) => String(p.team).toLowerCase()).filter(Boolean))].sort();
+const poolTeamKeys = () => [...new Set(C.pool.players.map((p) => String(p.team).toLowerCase()).filter(Boolean))].sort();
+const teamKeys = () => (C.career ? Object.keys(leagueRosters()).sort() : poolTeamKeys());
+
+/**
+ * Every team's players. Before the first draft: this season's real rosters; after: the
+ * career's own (career.league). The career player is always on his career team.
+ */
+function leagueRosters() {
+  const c = C.career;
+  const out = {};
+  if (c?.league?.rosters) {
+    for (const [k, ids] of Object.entries(c.league.rosters)) out[k] = ids.map((id) => C.byId.get(id) || c.league.extra?.[id]).filter(Boolean);
+  } else {
+    for (const p of C.pool.players) {
+      const k = String(p.team).toLowerCase();
+      if (k) (out[k] ||= []).push(p);
+    }
+  }
+  if (c) {
+    for (const k of Object.keys(out)) out[k] = out[k].filter((p) => p.id !== c.playerId);
+    const base = C.byId.get(c.playerId) || c.league?.extra?.[c.playerId];
+    if (base) (out[c.team] ||= []).push(base);
+  }
+  return out;
+}
+
+/** Freeze the current rosters into career.league (ids, plus full players that aren't in the pool). */
+function ensureLeague() {
+  const c = C.career;
+  if (c.league?.rosters) return c.league;
+  const rosters = {};
+  const extra = {};
+  for (const [k, ps] of Object.entries(leagueRosters())) {
+    rosters[k] = ps.map((p) => p.id);
+    for (const p of ps) if (!C.byId.has(p.id)) extra[p.id] = plainPlayer(p);
+  }
+  c.league = { rosters, extra, colors: {} };
+  return c.league;
+}
+
+/** A player safe to save (no Sets). */
+const plainPlayer = (p) => {
+  const { edited, ...rest } = p;
+  return JSON.parse(JSON.stringify(rest));
+};
 
 function show(which) {
   for (const id of ['crSetup', 'crHub', 'crGame']) $(id).hidden = id !== which;
@@ -242,14 +290,11 @@ function renderHub() {
   const played = c.schedule.filter((x) => x.res);
 
   let main = '';
+  let offEvent = null;
   if (st.kind === 'offseason') {
-    const nextSeason = calendarStop(c.stop + 1);
-    main = `<section class="aces-card cr-card">
-      <p class="cr-kicker">${esc(st.label)}</p>
-      <h2 class="aces-card-title">The offseason</h2>
-      <p class="cr-muted">${st.key === 'short' ? 'The Aceys and offseason events' : 'Offseason events and the FA draft'} are coming soon. For now, head straight into the next season.</p>
-      <button type="button" class="aces-btn is-primary cr-wide" id="crNextSeason">Start the ${esc(nextSeason.label)} season</button>
-    </section>`;
+    offEvent = advanceOffseason();
+    save();   // keep the offseason's rolls (who's on the board for this step) if the page is left
+    main = offEvent ? '<section class="aces-card cr-card cr-event" id="crEvent"></section>' : offseasonCard(c);
   } else if (done && !c.playoffs) {
     main = `<section class="aces-card cr-card">
       <p class="cr-kicker">Year ${c.year} · ${esc(st.label)}</p>
@@ -269,7 +314,7 @@ function renderHub() {
     </section>`;
   }
 
-  const pending = c.pending ? CAREER_EVENTS.find((e) => e.id === c.pending.id) : null;
+  const pending = !offEvent && c.pending ? CAREER_EVENTS.find((e) => e.id === c.pending.id) : null;
   if (pending) main = '<section class="aces-card cr-card cr-event" id="crEvent"></section>';
   const inPlayoffs = done && c.playoffs && !c.playoffs.champion && !isEliminated(c.playoffs, c.team);
   const canTrain = st.kind === 'season' && (!done || inPlayoffs) && !pending;
@@ -322,10 +367,19 @@ function renderHub() {
   $('crNextSeason')?.addEventListener('click', async () => {
     c.stop = (c.stop + 1) % CALENDAR.length;
     if (c.stop === 0) c.year += 1;
+    c.off = null;
     startSeason();
     await save();
     renderHub();
   });
+  if (offEvent) {
+    const ev = variantFor(CAREER_EVENTS.find((e) => e.id === offEvent.id), c, offEvent.ctx || {});
+    eventCard($('crEvent'), ev, { ...(c.vars || {}), team: c.teamName, ...(offEvent.vars || {}) }, {
+      ctx: offEvent.ctx || {},
+      kicker: stop().label,
+      onDone: () => { c.off.queue.shift(); save(); renderHub(); }
+    });
+  }
   $('crReset').addEventListener('click', async () => {
     if (!await confirmModal('This deletes your whole career: ratings, stats and points.', { title: 'Start a new career?', confirmLabel: 'Delete career' })) return;
     await deleteCareer(C.uid);
@@ -342,9 +396,12 @@ async function endSeason() {
     year: c.year, label: stop().label, team: c.teamName, record: { ...c.record }, line: { ...c.season },
     playoffs: pl ? { seed: seedOf(pl, c.team), record: playoffRecord(pl, c.team), champion: pl.champion, won: pl.champion === c.team } : null
   });
+  c.lastStandings = pl ? pl.standings.map((r) => r.team) : teamKeys();
   c.stop = (c.stop + 1) % CALENDAR.length;
   c.schedule = [];
   c.playoffs = null;
+  c.off = { steps: [...(stop().steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
+  c.flags = { ...(c.flags || {}), redraftAnnounced: false };
   await save();
   renderHub();
 }
@@ -362,8 +419,15 @@ function me() {
 
 function rosterOf(key) {
   const c = C.career;
-  const ps = C.pool.players.filter((p) => String(p.team).toLowerCase() === key && p.id !== c.playerId);
-  if (key !== c.team) return ps;
+  const all = (leagueRosters()[key] || []).filter((p) => p.id !== c.playerId);
+  // Rookies and other new faces have no real games: they show up about as often as a regular.
+  const most = Math.max(1, ...all.map((p) => p.line?.g || 0));
+  let ps = all.map((p) => (p.line?.g ? p : { ...p, line: { ...(p.line || {}), g: Math.round(most * 0.75) } }));
+  if (key !== c.team) {
+    const spd = c.mods?.oppSpeed || 0;   // the under-28 rule: everyone else got slower
+    if (spd) ps = ps.map((p) => ({ ...p, ratings: { ...p.ratings, speed: Math.max(20, Math.min(80, p.ratings.speed + spd)) } }));
+    return ps;
+  }
   // Team vibes lift (or sink) your teammates' hitting a little.
   const v = c.vibes || 0;
   const mates = v ? ps.map((p) => ({
@@ -417,6 +481,8 @@ function beginGame({ opp: oppKey, home: atHome, sched, playoff }) {
   const late = !!c.lateNext;
   const mine = sideFor(c.team, { mine: true, late });
   const opp = sideFor(oppKey);
+  // Revenge game against the super team: +5 power.
+  if (c.rival && oppKey === c.rival && mine.roster[c.playerId]) mine.roster[c.playerId].ratings.power = Math.min(80, mine.roster[c.playerId].ratings.power + 5);
   const [away, home] = atHome ? [opp, mine] : [mine, opp];
   const league = fmt().key === 'summer' && C.pool.summerLeague ? C.pool.summerLeague : C.pool.league;
   const g = newGame({ away, home, league: leagueSummary(league), conditions: randomConditions(), park: fmt().park });
@@ -917,6 +983,133 @@ function playoffsCard(c) {
 }
 
 // ---------------------------------------------------------------------------
+// Offseason
+// ---------------------------------------------------------------------------
+
+/** Line up the cards for one offseason step. */
+function prepareStep(step) {
+  const c = C.career;
+  const o = c.off;
+  const q = (id, extra = {}) => o.queue.push({ id, vars: { team: c.teamName, ...(extra.vars || {}) }, ctx: extra.ctx || {} });
+  if (step === 'aceys') {
+    q('aceys', { ctx: { rolled: Math.random() < 0.25 ? ['redraft'] : [] } });
+  } else if (step === 'events') {
+    const n = Math.random() < 0.3 ? 0 : Math.random() < 0.65 ? 1 : 2;
+    let pool = eligibleEvents(CAREER_EVENTS, c, { phase: 'offseason', step: 'events' });
+    for (let k = 0; k < n && pool.length; k += 1) {
+      const ev = pickEvent(pool);
+      pool = pool.filter((e) => e !== ev);
+      if (ev.id === 'expansion') {
+        const pick = pickExpansionTeam(teamKeys());
+        if (!pick) continue;
+        o.expansionName = pick.name;
+        o.expansionColor = pick.color;
+        q(ev.id, { vars: { expansion: pick.name } });
+      } else q(ev.id);
+    }
+  } else if (step === 'preDraft') {
+    if (o.redraft && Math.random() < 0.5) q('redraft-cancelled');
+    const last = (c.lastStandings || []).slice(-1)[0];
+    if (last && Math.random() < 0.35) {   // tanking talk: about one offseason in three
+      const mineLast = last === c.team;
+      q('tanking-accusation', { vars: { accused: capWords(last) }, ctx: { teamFinish: mineLast ? 'last' : 'notLast', accusedKey: last } });
+    }
+  } else if (step === 'faDecision') {
+    if (!o.redraft) q('fa-decision');
+  }
+}
+
+/** Walk the offseason forward. Returns the next card to show, or null (draft results / done). */
+function advanceOffseason() {
+  const c = C.career;
+  const o = c.off;
+  if (!o) return null;
+  for (let guard = 0; guard < 20; guard += 1) {
+    if (o.queue.length) return o.queue[0];
+    const step = o.steps[o.i];
+    if (!step) return null;
+    if (!o.prepared) { prepareStep(step); o.prepared = true; continue; }
+    if (step === 'draft') {
+      if (!o.result) doDraft();
+      return null;
+    }
+    o.i += 1;
+    o.prepared = false;
+  }
+  return null;
+}
+
+function doDraft() {
+  const c = C.career;
+  const o = c.off;
+  const lg = ensureLeague();
+  const rosters = leagueRosters();
+  // The career player is drafted on his career ratings.
+  const meNow = (p) => {
+    if (p.id !== c.playerId) return p;
+    const m = me();
+    return { ...m, ovr: bestOverall(m.ratings, m.pos).ovr };
+  };
+  const teams = Object.fromEntries(Object.entries(rosters).map(([k, ps]) => [k, ps.map(meNow)]));
+  const known = new Set(c.lastStandings || []);
+  const standings = [...Object.keys(teams).filter((k) => !known.has(k)), ...(c.lastStandings || []).filter((k) => teams[k])];
+  const res = runOffseason({
+    teams, standings, careerId: c.playerId, careerDeclared: !!o.declared, redraft: !!o.redraft,
+    stripTopPick: o.stripTopPick, expansion: o.expansion ? (o.expansionName || true) : null, year: c.year * 2 + (stop().key === 'long' ? 1 : 0)
+  });
+  // Save the new rosters (lowercase team keys) and any players who aren't in the pool.
+  const rostersOut = {};
+  for (const [k, ps] of Object.entries(res.teams)) {
+    const key = k.toLowerCase();
+    rostersOut[key] = ps.map((p) => p.id);
+    for (const p of ps) if (!C.byId.has(p.id)) lg.extra[p.id] = plainPlayer({ ...p, team: capWords(key) });
+  }
+  lg.rosters = rostersOut;
+  if (res.expansion) lg.colors[res.expansion.name.toLowerCase()] = o.expansionColor || res.expansion.color;
+  const myNew = res.careerTeam ? res.careerTeam.toLowerCase() : c.team;
+  const moved = myNew !== c.team;
+  if (moved) { c.team = myNew; c.teamName = capWords(myNew); c.rival = c.rival === myNew ? '' : c.rival; }
+  o.result = {
+    redraft: !!res.redraft,
+    expansion: res.expansion?.name || null,
+    retired: res.retired.map(({ team, p }) => ({ name: p.name, team })),
+    fa: res.faEntrants.map(({ team, p }) => ({ name: p.name, team, me: p.id === c.playerId })),
+    picks: res.picks.map((x) => ({ no: x.no, round: x.round, team: x.team.toLowerCase(), name: x.player.name, rookie: !!x.player.rookie, from: x.from ? String(x.from).toLowerCase() : null, me: x.player.id === c.playerId })),
+    myPick: res.careerPick ? res.careerPick.no : null,
+    moved,
+    team: c.team
+  };
+  save();
+}
+
+function offseasonCard(c) {
+  const o = c.off;
+  const r = o?.result;
+  const nextSeason = calendarStop(c.stop + 1);
+  if (!r) {
+    return `<section class="aces-card cr-card"><p class="cr-kicker">${esc(stop().label)}</p>
+      <h2 class="aces-card-title">The offseason</h2>
+      <button type="button" class="aces-btn is-primary cr-wide" id="crNextSeason">Start the ${esc(nextSeason.label)} season</button></section>`;
+  }
+  const you = r.myPick
+    ? `<p class="cr-note">${r.moved ? `You went #${r.myPick} to ${esc(capWords(r.team))}. New team, new dugout.` : `You went #${r.myPick}, right back to ${esc(capWords(r.team))}.`}</p>`
+    : '';
+  const picks = r.picks.slice(0, r.redraft ? 30 : 40);
+  return `<section class="aces-card cr-card">
+    <p class="cr-kicker">${esc(stop().label)}</p>
+    <h2 class="aces-card-title">${r.redraft ? 'The full league redraft' : 'The FA draft'}</h2>
+    ${you}
+    ${r.expansion ? `<p>${swatch(r.expansion)}<strong>${esc(r.expansion)}</strong> join the league and build their roster first.</p>` : ''}
+    ${r.retired.length ? `<p class="cr-muted cr-small"><strong>Not coming back (${r.retired.length}):</strong> ${r.retired.map((x) => esc(x.name)).join(', ')}</p>` : ''}
+    ${!r.redraft && r.fa.length ? `<p class="cr-muted cr-small"><strong>In the FA pool:</strong> ${r.fa.map((x) => `${esc(x.name)}${x.me ? ' (you)' : ''} from ${esc(capWords(x.team))}`).join(', ')}, plus ${r.picks.filter((x) => x.rookie).length} new players</p>` : ''}
+    <h3 class="cr-h3">Picks</h3>
+    <ol class="cr-results cr-picks">${picks.map((x) => `<li class="${x.me ? 'is-me' : ''}"><span>#${x.no} ${swatch(x.team)}${esc(capWords(x.team))}</span><span>${esc(x.name)}${x.me ? ' (you)' : ''}</span><span class="cr-muted">${x.rookie ? 'New to the league' : x.from ? `from ${esc(capWords(x.from))}` : ''}</span></li>`).join('')}</ol>
+    ${r.picks.length > picks.length ? `<p class="cr-muted cr-small">...and ${r.picks.length - picks.length} more picks.</p>` : ''}
+    <button type="button" class="aces-btn is-primary cr-wide" id="crNextSeason">Start the ${esc(nextSeason.label)} season</button>
+  </section>`;
+}
+
+// ---------------------------------------------------------------------------
 // Event cards
 // ---------------------------------------------------------------------------
 
@@ -936,9 +1129,10 @@ function effectsText(eff = {}, inGame = false, vars = {}) {
 }
 
 /** Show an event card in el; after a choice, show what happened and a Continue button. */
-function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
+function eventCard(el, ev, vars, { game = null, ctx = {}, kicker = '', onDone }) {
   if (!ev) { onDone(); return; }
-  el.innerHTML = `<p class="cr-kicker">${game ? 'During the game' : 'Between games'}</p>
+  const kick = kicker || (game ? 'During the game' : 'Between games');
+  el.innerHTML = `<p class="cr-kicker">${esc(kick)}</p>
     <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
     <p>${esc(fillText(eventText(ev, vars._t), vars))}</p>
     <div class="cr-choices">${ev.choices.map((ch, i) => `<button type="button" class="aces-btn" data-choice="${i}">${esc(fillText(ch.label, vars))}</button>`).join('')}</div>`;
@@ -955,11 +1149,11 @@ function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
       advanceChain(c, ev, ch.effects?.chain, CAREER_EVENTS);
     }
     vars = { ...vars, ...(c.vars || {}) };
-    const notes = [runSpecial(ev.special, { game, ctx }), runSpecial(special, { game, ctx })].filter(Boolean);
+    const notes = [runSpecial(ev.special, { game, ctx, vars }), runSpecial(special, { game, ctx, vars })].filter(Boolean);
     if (game) nowTemps.forEach((t) => applyNow(game, t));
     if (game && ctx.teammateId) teammateTemps.forEach((t) => applyNow(game, t, ctx.teammateId));
     const fx = effectsText(ch.effects, !!game, vars);
-    el.innerHTML = `<p class="cr-kicker">${game ? 'During the game' : 'Between games'}</p>
+    el.innerHTML = `<p class="cr-kicker">${esc(kick)}</p>
       <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
       <p><strong>${esc(fillText(ch.label, vars))}.</strong> ${esc(fillText(ch.result, vars))}</p>
       ${notes.map((n) => `<p class="cr-note">${esc(n)}</p>`).join('')}
@@ -978,8 +1172,9 @@ function applyNow(g, t, who = C.career.playerId) {
 }
 
 /** Carry out an event's special hook. Returns a line to show, or ''. */
-function runSpecial(name, { game = null, ctx = {} } = {}) {
+function runSpecial(name, { game = null, ctx = {}, vars = {} } = {}) {
   const c = C.career;
+  const o = c.off || {};
   const ejectMe = () => {
     game.career.ejected = true;
     removeFromLineup(game, game.career.mine, c.playerId);
@@ -1018,8 +1213,69 @@ function runSpecial(name, { game = null, ctx = {} } = {}) {
     case 'ejectSelf':
       if (game) ejectMe();
       return 'You\'re done for the day. The rest of the game sims without you, and the umps will remember this for 3 games.';
+    // ---- Offseason
+    case 'redraft':
+      o.redraft = true;
+      return 'Every player goes back in the pool this offseason. You could end up anywhere.';
+    case 'cancelRedraft':
+      o.redraft = false;
+      return 'Rosters stay put. The regular FA draft still happens.';
+    case 'aceys': {
+      const last = c.seasons[c.seasons.length - 1];
+      const award = aceysAward(last?.line || {}, CALENDAR[0].games);
+      c.awards = [...(c.awards || []), { year: c.year, name: award.name, real: award.real }];
+      if (award.points) c.points += award.points;
+      return award.real ? `You won the ${award.name}! (+${award.points} points)` : `Your award: ${award.name}. It's a paper plate with your name on it.`;
+    }
+    case 'boardMember':
+      c.board = true;
+      return 'You\'re on the board now.';
+    case 'addExpansionTeam':
+      o.expansion = vars.expansion || o.expansionName || true;
+      return `${vars.expansion || 'The new team'} will build its roster in this offseason's draft.`;
+    case 'leagueSpeedDown':
+      c.mods = { ...(c.mods || {}), oppSpeed: -5 };
+      return 'Every other team\'s Speed is down 5 from now on.';
+    case 'addSofaKings': {
+      const lg = ensureLeague();
+      const kings = (C.pool.boss || []).map((p) => plainPlayer({ ...p, team: BOSS.name }));
+      if (!kings.length || lg.rosters['sofa kings']) return '';
+      lg.rosters['sofa kings'] = kings.map((p) => p.id);
+      kings.forEach((p) => { lg.extra[p.id] = p; });
+      lg.colors['sofa kings'] = BOSS.color;
+      return 'The Sofa Kings are on next season\'s schedule.';
+    }
+    case 'superTeam':
+    case 'superTeamRevenge': {
+      const lg = ensureLeague();
+      const rosters = leagueRosters();
+      const others = Object.keys(rosters).filter((k) => k !== c.team);
+      const strength = (k) => (rosters[k] || []).map((p) => p.ovr || 50).sort((a, b) => b - a).slice(0, 9).reduce((s, v) => s + v, 0);
+      const target = others.sort((a, b) => strength(b) - strength(a))[0];
+      const best = (k) => (rosters[k] || []).filter((p) => p.id !== c.playerId).sort((a, b) => (b.ovr || 0) - (a.ovr || 0))[0];
+      const movers = [best(c.team), ...others.filter((k) => k !== target).sort(() => Math.random() - 0.5).slice(0, 2).map(best)].filter(Boolean);
+      for (const p of movers) {
+        for (const k of Object.keys(lg.rosters)) lg.rosters[k] = lg.rosters[k].filter((id) => id !== p.id);
+        lg.rosters[target].push(p.id);
+        if (!C.byId.has(p.id)) lg.extra[p.id] = plainPlayer(p);
+      }
+      if (name === 'superTeamRevenge') c.rival = target;
+      return `${movers.map((p) => p.name).join(', ')} all land on ${capWords(target)}.${name === 'superTeamRevenge' ? ` You get +5 Power whenever you play ${capWords(target)}.` : ''}`;
+    }
+    case 'tankingProbe':
+      if (Math.random() < 0.5) {
+        o.stripTopPick = ctx.accusedKey || null;
+        return `The board rules against ${capWords(ctx.accusedKey || 'them')}: they drop to the last pick of the round.`;
+      }
+      return 'The board finds nothing. The pick stands.';
+    case 'stripTopPick':
+      o.stripTopPick = ctx.accusedKey || c.team;
+      return `${capWords(ctx.accusedKey || c.team)} drop to the last pick of the round.`;
+    case 'declareFA':
+      o.declared = true;
+      return 'Your name is in the FA draft pool.';
     default:
-      return '';   // offseason hooks (redraft, aceys, draft...) come with the offseason
+      return '';
   }
 }
 
@@ -1251,6 +1507,9 @@ if (!user) {
       const c = C.career;
       c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
       c.chains ??= {}; c.vars ??= {}; c.mascot ??= ''; c.skillPts ??= {}; c.playoffs ??= null; c.titles ??= 0;
+      c.off ??= null; c.league ??= null; c.lastStandings ??= []; c.mods ??= {}; c.rival ??= ''; c.awards ??= [];
+      // Careers that reached the offseason before it existed: start it properly.
+      if (calendarStop(c.stop).kind === 'offseason' && !c.off) c.off = { steps: [...(calendarStop(c.stop).steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
       c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
       if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
     }
