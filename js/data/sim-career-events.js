@@ -21,6 +21,9 @@
 //   next season). The player doesn't know which choice keeps it going.
 //   effects.setVar: { key: value } remembers a word for later text ({veggie}, {mascot}).
 //
+// outcomes: a choice can have a few outcomes instead of one result/effects;
+//   one is picked at random (weight optional): [{ result, effects, weight? }]
+//
 // texts: instead of one text, a few to pick from at random. Each can list the
 //   play kinds it fits (kinds: ['K'], etc.); the event only fires when one fits.
 //
@@ -466,7 +469,10 @@ export const CAREER_EVENTS = [
     special: 'autoErrorOF',
     choices: [
       { label: 'Drag it off the field between innings', result: 'Hero. Nobody else was going to do it.', effects: { points: 1 } },
-      { label: 'Blame the branch in the group chat', result: 'Photo evidence attached. The branch has a nickname now.', effects: { mood: 1 } }
+      { label: 'Blame the branch in the group chat', outcomes: [
+        { result: 'You post the photo. It is basically a tree. The chat agrees: nobody was catching that. The branch has a nickname now.', effects: { mood: 1 } },
+        { result: 'You post the photo. It is a twig. Maybe a stick. Someone circles it in red. The chat has a field day, and the screenshot gets pinned.', effects: { mood: -1 } }
+      ] }
     ]
   }
 ];

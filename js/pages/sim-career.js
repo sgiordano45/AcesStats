@@ -761,7 +761,10 @@ function eventCard(el, ev, vars, { game = null, ctx = {}, onDone }) {
     <p>${esc(fillText(eventText(ev, vars._t), vars))}</p>
     <div class="cr-choices">${ev.choices.map((ch, i) => `<button type="button" class="aces-btn" data-choice="${i}">${esc(fillText(ch.label, vars))}</button>`).join('')}</div>`;
   el.querySelectorAll('[data-choice]').forEach((b) => b.addEventListener('click', () => {
-    const ch = ev.choices[Number(b.dataset.choice)];
+    const picked = ev.choices[Number(b.dataset.choice)];
+    // A choice with several outcomes: one at random.
+    const out = picked.outcomes ? pickEvent(picked.outcomes) : null;
+    const ch = out ? { ...picked, ...out } : picked;
     const c = C.career;
     const { special, nowTemps, teammateTemps } = applyEffects(c, ch.effects || {}, { inGame: !!game });
     markSeen(c, ev.id);
