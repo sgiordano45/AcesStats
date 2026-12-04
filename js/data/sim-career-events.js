@@ -10,7 +10,7 @@
 //                 'aceys' -> 'events' -> 'preDraft' -> 'faDecision' -> draft
 //
 // Text can use {team} (your team), {accused} (team accused of tanking),
-// {teammate} (a random teammate's name).
+// {teammate} (a random teammate's name), {expansion} (the new team's name).
 //
 // variants: checked top to bottom, first whose `when` matches is used;
 //   a variant with no `when` is the fallback.
@@ -98,7 +98,7 @@ export const CAREER_EVENTS = [
     oncePerCareer: true,
     weight: 0.5,
     title: 'Expansion!',
-    text: 'The league is adding a 12th team. They need a whole roster: expect a wave of new players, and a few veterans jumping ship in the FA draft.',
+    text: 'The league is adding a 12th team: {expansion}. They need a whole roster: expect a wave of new players, and a few veterans jumping ship in the FA draft.',
     choices: [
       { label: 'Scout the new guys', result: 'You watch their pickup video twice. Knowledge is power.', effects: { points: 2, special: 'addExpansionTeam' } },
       { label: 'Welcome them with a beatdown', result: 'You circle their games on the schedule.', effects: { temp: [{ stat: 'power', amount: 5, games: 3 }], special: 'addExpansionTeam' } }
@@ -382,7 +382,7 @@ export const CAREER_EVENTS = [
 // cancelRedraft      - undo a pending redraft; the normal FA draft still runs
 // aceys              - pick an award from season stats (MVP, Batting Title, Iron Man, etc.)
 // boardMember        - add "Board" tag on the career card
-// addExpansionTeam   - a 12th team joins: runOffseason({ expansion }) builds its roster in the FA draft
+// addExpansionTeam   - a 12th team joins (random: Aces Maroon / Pink / Yellow): runOffseason({ expansion: true })
 // leagueSpeedDown    - all opponent speed ratings -5 for the season
 // addSofaKings       - add the Sofa Kings (boss team) to next season's schedule
 // superTeam          - move your team's best player to a new stacked opponent

@@ -21,6 +21,20 @@ export const OFFSEASON = Object.freeze({
   needBonus: 6                    // bump for a P or C when a team has none
 });
 
+// Expansion team: one of these, at random, skipping any already in the league.
+export const EXPANSION_TEAMS = Object.freeze([
+  { name: 'Aces Maroon', color: '#800000' },
+  { name: 'Aces Pink', color: '#e91e8c' },
+  { name: 'Aces Yellow', color: '#fbc02d' }
+]);
+
+/** A random expansion team not already in the league, or null if all are taken. */
+export function pickExpansionTeam(existing = [], random = Math.random) {
+  const used = new Set(existing.map((t) => String(t).toLowerCase()));
+  const open = EXPANSION_TEAMS.filter((t) => !used.has(t.name.toLowerCase()));
+  return open.length ? open[Math.floor(random() * open.length)] : null;
+}
+
 // Order of the offseason (event steps from js/data/sim-career-events.js, then the draft).
 export const OFFSEASON_STEPS = Object.freeze(['aceys', 'events', 'preDraft', 'faDecision', 'draft']);
 
@@ -194,7 +208,8 @@ export function runDraft({ teams, pool, order, targets, snake = false, random = 
  * @param {boolean} [args.careerDeclared]  he chose "Enter the FA draft"
  * @param {boolean} [args.redraft]     board called a full redraft (and it wasn't cancelled)
  * @param {string}  [args.stripTopPick] team that lost the #1 pick for tanking
- * @param {string}  [args.expansion]   name of a new team joining this offseason (picks first each round)
+ * @param {boolean|string} [args.expansion]  true = a random team from EXPANSION_TEAMS joins
+ *                                     (or pass a name); it picks first each round
  * @param {number}  [args.year]        career season number, for rookie ids
  * @returns {{ teams, picks, retired, faEntrants, rookies, careerTeam, careerPick, redraft }}
  */
@@ -207,6 +222,13 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
 
   // An expansion team starts empty, sized like a typical roster, and picks first each round.
   let expansionSize = 0;
+  let expansionTeam = null;
+  if (expansion === true) {
+    expansionTeam = pickExpansionTeam(Object.keys(teams), random);
+    expansion = expansionTeam?.name || null;
+  } else if (expansion) {
+    expansionTeam = EXPANSION_TEAMS.find((t) => t.name === expansion) || { name: expansion, color: '#555555' };
+  }
   if (expansion && !working[expansion]) {
     const sizes = Object.values(teams).map((ps) => ps.length).sort((a, b) => a - b);
     expansionSize = sizes[Math.floor(sizes.length / 2)] || 0;
@@ -254,6 +276,6 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
     careerTeam,
     careerPick,
     redraft,
-    expansion: expansionSize ? expansion : null
+    expansion: expansionSize ? expansionTeam : null   // { name, color }
   };
 }

@@ -614,17 +614,19 @@ export function paOdds(g, batter = currentBatter(g), pitcher = currentPitcher(g)
 
 /**
  * Roll one plate appearance. Changes nothing.
+ * opts.odds: { bb?, k?, ba?, xbh? } replaces those odds for this PA only.
  * @returns play: {
  *   batter, pitcher, kind, contact, fielder, land:{x,y}, throwTo,
  *   decision: null | { runner, from, to, pSafe, label, auto: 'send'|'hold' },
  *   outcome  (when no decision) | options: { send, hold } (when there is one)
  * }  outcome = { moves: [{ id, from, to, out, how? }], text, rbi, earned }
  */
-export function planPA(g, { random = Math.random } = {}) {
+export function planPA(g, { random = Math.random, odds: force = null } = {}) {
   const L = g.league;
   const batter = currentBatter(g);
   const pitcher = currentPitcher(g);
-  const odds = paOdds(g, batter, pitcher);
+  // force: override some of the odds for this one PA (career mode's tap-timing at-bats).
+  const odds = force ? { ...paOdds(g, batter, pitcher), ...force } : paOdds(g, batter, pitcher);
   const r = random();
   const play = { batter: batter.id, pitcher: pitcher.id, kind: '', contact: null, fielder: null, land: null, throwTo: null, decision: null };
   play.calls = umpireCalls(pitcher, random);
