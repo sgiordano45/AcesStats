@@ -674,7 +674,7 @@ function finishPA(odds, lead = '') {
   g.career.seen = g.log.length;
   C.career.ab = null;
   if (play.kind === 'K' && !g.over) rollIngame(g, 'afterYourStrikeout', {}, { kind: 'K' });
-  if (['1B', '2B', '3B', 'HR'].includes(play.kind)) C.mascot?.dance(play.kind === 'HR' ? 5000 : 3400);
+  if (['1B', '2B', '3B', 'HR', 'E'].includes(play.kind)) C.mascot?.dance(play.kind === 'HR' ? 5000 : 3400);   // E: a misplay, scored a hit
   save();
   $('crMsg').innerHTML = `${lead ? `${esc(lead)} ` : ''}<strong>${esc(entry?.text || '')}</strong>`;
   const btn = $('crSwing');

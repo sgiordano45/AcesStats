@@ -803,7 +803,10 @@ export function planPA(g, { random = Math.random, odds: force = null } = {}) {
       if (bases[b]) moves.push({ id: bases[b], from: b + 1, to: Math.min(4, b + 1 + extra), out: false });
     }
     moves.push({ id: batter.id, from: 0, to: extra, out: false });
-    play.outcome = { moves, text: `${batter.name} reaches on an error by ${F.name} (${slot}).${scoredText(g, moves)}`, rbi: 0, error: true };
+    // The Aces don't score errors: a ball that gets misplayed is a hit (to second on an
+    // outfield misplay, a double), and runners who score on it are RBIs.
+    const rbi = moves.filter((m) => m.id !== batter.id && m.to === 4).length;
+    play.outcome = { moves, text: `${batter.name} reaches when ${F.name} (${slot}) can't handle it. Scored a ${extra === 2 ? 'double' : 'hit'}.${scoredText(g, moves)}`, rbi, error: true, hit: true, asKind: extra === 2 ? '2B' : '1B' };
     return play;
   }
 
@@ -1146,11 +1149,11 @@ export function commitPA(g, play, choice) {
   if (play.kind === 'K') { box.so += 1; pit.so += 1; }
   if (outcome.hit) {
     box.h += 1; bat.hits += 1; pit.h += 1;
-    if (play.kind === '2B') box.d += 1;
+    if (play.kind === '2B' || outcome.asKind === '2B') box.d += 1;
     if (play.kind === '3B') box.t += 1;
     if (play.kind === 'HR') box.hr += 1;
   }
-  if (play.kind === 'E') fld.errors += 1;
+  // No errors column: the league doesn't score errors (a misplay is a hit, above).
   const runs = scorers.length;
   for (const m of scorers) bat.box[m.id].r += 1;
   box.rbi += Math.min(runs, outcome.rbi || 0);

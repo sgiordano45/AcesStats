@@ -997,8 +997,8 @@ function lineScore(g) {
     return `<td class="is-num${playing ? ' is-now' : ''}">${v}</td>`;
   }).join('');
   return `<div class="aces-table-wrap"><table class="aces-table is-compact sim-line">
-    <thead><tr><th scope="col"></th>${Array.from({ length: n }, (_, i) => `<th scope="col" class="is-num">${i + 1}</th>`).join('')}<th scope="col" class="is-num">R</th><th scope="col" class="is-num">H</th><th scope="col" class="is-num">E</th></tr></thead>
-    <tbody>${g.teams.map((t, i) => `<tr><th scope="row">${swatch(t.color)} ${esc(t.name)}</th>${cells(t)}<td class="is-num"><strong>${g.score[i]}</strong></td><td class="is-num">${t.hits}</td><td class="is-num">${t.errors}</td></tr>`).join('')}</tbody>
+    <thead><tr><th scope="col"></th>${Array.from({ length: n }, (_, i) => `<th scope="col" class="is-num">${i + 1}</th>`).join('')}<th scope="col" class="is-num">R</th><th scope="col" class="is-num">H</th></tr></thead>
+    <tbody>${g.teams.map((t, i) => `<tr><th scope="row">${swatch(t.color)} ${esc(t.name)}</th>${cells(t)}<td class="is-num"><strong>${g.score[i]}</strong></td><td class="is-num">${t.hits}</td></tr>`).join('')}</tbody>
   </table></div>`;
 }
 
@@ -1157,7 +1157,7 @@ function boxTable(t) {
       <tbody>${rows}</tbody>
       <tfoot><tr><th scope="row">Totals</th>${['ab', 'r', 'h', 'd', 't', 'hr', 'rbi', 'bb'].map((k) => `<td class="is-num">${sum(k)}</td>`).join('')}</tr></tfoot>
     </table></div>
-    <p class="sim-dim">Pitching: ${esc(t.roster[pid].name)}, ${ipText(t.pit.outs)} IP, ${t.pit.h} H, ${t.pit.r} R, ${t.pit.bb} BB, ${t.pit.so} K${t.pit.calls ? `, ${t.pit.calls} flat or illegal` : ''}. Errors: ${t.errors}.</p>
+    <p class="sim-dim">Pitching: ${esc(t.roster[pid].name)}, ${ipText(t.pit.outs)} IP, ${t.pit.h} H, ${t.pit.r} R, ${t.pit.bb} BB, ${t.pit.so} K${t.pit.calls ? `, ${t.pit.calls} flat or illegal` : ''}.</p>
   </section>`;
 }
 
