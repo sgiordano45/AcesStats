@@ -378,7 +378,9 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     record: { w: 0, l: 0, t: 0 },
     season: blankLine(),
     career: blankLine(),
-    seasons: [],             // finished seasons: { year, label, team, record, line }
+    seasons: [],             // finished seasons: { year, label, team, record, line, playoffs }
+    playoffs: null,          // the playoff run in progress (js/domain/sim-career-playoffs.js)
+    titles: 0,               // championships won
     points: 0,               // general points (games, events): spend on any rating
     skillPts: {},            // drill points, only for their own rating: { contact, power, speed }
     mood: 0,

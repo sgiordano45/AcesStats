@@ -8,8 +8,10 @@
 //
 // Between games: one training session (a drill that earns points), points
 // spent on ratings, and event cards (js/data/sim-career-events.js); some
-// cards fire during games. Not built yet: the offseason (Aceys, FA draft)
-// and playoffs; the offseason is a pass-through for now.
+// cards fire during games. After the regular season: playoffs
+// (js/domain/sim-career-playoffs.js, the real bracket shapes from
+// js/pages/playoffs-format.js). Not built yet: the offseason (Aceys, FA draft);
+// it's a pass-through for now.
 
 import { initPage, pageReady } from '../core/app.js';
 import { loadSimPool } from '../data/sim.js';
@@ -17,7 +19,7 @@ import { loadCareer, saveCareer, deleteCareer } from '../data/sim-career.js';
 import { RATING_KEYS, RATING_ABBR, RATING_LABELS, positionTag, leagueSummary, reviveLeague, formatOf } from '../domain/sim-ratings.js';
 import { CAREER_EVENTS } from '../data/sim-career-events.js';
 import {
-  makeTeam, newGame, planPA, commitPA, autoPA, paOdds,
+  makeTeam, newGame, planPA, commitPA, autoPA, paOdds, simToEnd,
   currentBatter, currentPitcher, battingOrder, randomConditions
 } from '../domain/sim-engine.js';
 import { bestNine, showUp, rotationPlan, fieldSlots } from '../domain/sim-teams.js';
@@ -29,6 +31,10 @@ import {
   CHAIN_ODDS, advanceChain, resetEndedChains
 } from '../domain/sim-career.js';
 import { MASCOTS, mountMascot } from '../features/sim/mascot.js';
+import { generateDouble, generateBracket, ROUND_KEYS } from './playoffs-format.js';
+import {
+  leagueStandings, nextPlayoffGame, recordPlayoffGame, isEliminated, playoffRecord, seedOf
+} from '../domain/sim-career-playoffs.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
 import { confirmModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
@@ -244,13 +250,15 @@ function renderHub() {
       <p class="cr-muted">${st.key === 'short' ? 'The Aceys and offseason events' : 'Offseason events and the FA draft'} are coming soon. For now, head straight into the next season.</p>
       <button type="button" class="aces-btn is-primary cr-wide" id="crNextSeason">Start the ${esc(nextSeason.label)} season</button>
     </section>`;
-  } else if (done) {
+  } else if (done && !c.playoffs) {
     main = `<section class="aces-card cr-card">
       <p class="cr-kicker">Year ${c.year} · ${esc(st.label)}</p>
-      <h2 class="aces-card-title">Season over: ${esc(c.teamName)} ${recText(c.record)}</h2>
-      <p class="cr-muted">You hit ${avg(c.season)} with ${c.season.d + c.season.t + c.season.hr} extra-base hits. Playoffs are coming soon.</p>
-      <button type="button" class="aces-btn is-primary cr-wide" id="crEndSeason">Head into the offseason</button>
+      <h2 class="aces-card-title">Regular season over: ${esc(c.teamName)} ${recText(c.record)}</h2>
+      <p class="cr-muted">You hit ${avg(c.season)} with ${c.season.d + c.season.t + c.season.hr} extra-base hits. Time for the playoffs: ${fmt().key === 'summer' ? 'every round is a best-of-3 series' : 'double elimination, one game at a time'}.</p>
+      <button type="button" class="aces-btn is-primary cr-wide" id="crStartPlayoffs">Start the playoffs</button>
     </section>`;
+  } else if (done) {
+    main = playoffsCard(c);
   } else {
     main = `<section class="aces-card cr-card cr-next">
       <p class="cr-kicker">${c.game ? 'Game in progress' : 'Next game'}</p>
@@ -263,14 +271,15 @@ function renderHub() {
 
   const pending = c.pending ? CAREER_EVENTS.find((e) => e.id === c.pending.id) : null;
   if (pending) main = '<section class="aces-card cr-card cr-event" id="crEvent"></section>';
-  const canTrain = st.kind === 'season' && !done && !pending;
+  const inPlayoffs = done && c.playoffs && !c.playoffs.champion && !isEliminated(c.playoffs, c.team);
+  const canTrain = st.kind === 'season' && (!done || inPlayoffs) && !pending;
 
   $('crHub').innerHTML = `
     <section class="aces-card cr-card">
       <div class="cr-row">
         <div>
           <h2 class="aces-card-title">${esc(c.playerName)} · ${swatch(c.team)}${esc(c.teamName)}</h2>
-          <p class="cr-muted">Year ${c.year} · ${esc(st.label)}${st.kind === 'season' ? ` · Game ${Math.min(played.length + 1, c.schedule.length)} of ${c.schedule.length} · ${esc(c.teamName)} ${recText(c.record)}` : ''}</p>
+          <p class="cr-muted">Year ${c.year} · ${esc(st.label)}${st.kind === 'season' ? (c.playoffs ? ` · Playoffs · ${esc(c.teamName)} ${recText(c.record)}, seed #${seedOf(c.playoffs, c.team)}` : ` · Game ${Math.min(played.length + 1, c.schedule.length)} of ${c.schedule.length} · ${esc(c.teamName)} ${recText(c.record)}`) : ''}${c.titles ? ` · ${c.titles} title${c.titles === 1 ? '' : 's'}` : ''}</p>
         </div>
         <span class="cr-points" title="General points: spend on any rating">${c.points} pts</span>
       </div>
@@ -298,7 +307,9 @@ function renderHub() {
     </section>` : ''}
     <p class="cr-foot"><button type="button" class="aces-btn is-ghost" id="crReset">Start a new career</button></p>`;
 
-  $('crPlay')?.addEventListener('click', () => (c.game ? resumeGame() : startGame(i)));
+  $('crPlay')?.addEventListener('click', () => (c.game ? resumeGame() : c.playoffs ? startPlayoffGame() : startGame(i)));
+  $('crStartPlayoffs')?.addEventListener('click', startPlayoffs);
+  $('crSimPlayoffs')?.addEventListener('click', async () => { simPlayoffs({ all: true }); await save(); renderHub(); });
   if (c.mascot && $('crMascotHub')) mountMascot($('crMascotHub'), c.mascot, { always: true });
   if (pending) {
     const ev = variantFor(pending, c, {});
@@ -326,9 +337,14 @@ function renderHub() {
 
 async function endSeason() {
   const c = C.career;
-  c.seasons.push({ year: c.year, label: stop().label, team: c.teamName, record: { ...c.record }, line: { ...c.season } });
+  const pl = c.playoffs;
+  c.seasons.push({
+    year: c.year, label: stop().label, team: c.teamName, record: { ...c.record }, line: { ...c.season },
+    playoffs: pl ? { seed: seedOf(pl, c.team), record: playoffRecord(pl, c.team), champion: pl.champion, won: pl.champion === c.team } : null
+  });
   c.stop = (c.stop + 1) % CALENDAR.length;
   c.schedule = [];
+  c.playoffs = null;
   await save();
   renderHub();
 }
@@ -379,16 +395,33 @@ function sideFor(key, { mine = false, late = false } = {}) {
 }
 
 function startGame(i) {
+  const gm = C.career.schedule[i];
+  beginGame({ opp: gm.opp, home: gm.home, sched: i, playoff: null });
+}
+
+/** Your next playoff game. */
+function startPlayoffGame() {
   const c = C.career;
-  const gm = c.schedule[i];
+  const nx = nextPlayoffGame(c.playoffs);
+  if (!nx || (nx.t1 !== c.team && nx.t2 !== c.team)) { renderHub(); return; }
+  beginGame({
+    opp: nx.t1 === c.team ? nx.t2 : nx.t1,
+    home: nx.home === c.team,
+    sched: -1,
+    playoff: { id: nx.series.id, gi: nx.gameIdx, t1: nx.t1, round: nx.series.round, of: nx.series.games.length }
+  });
+}
+
+function beginGame({ opp: oppKey, home: atHome, sched, playoff }) {
+  const c = C.career;
   const late = !!c.lateNext;
   const mine = sideFor(c.team, { mine: true, late });
-  const opp = sideFor(gm.opp);
-  const [away, home] = gm.home ? [opp, mine] : [mine, opp];
+  const opp = sideFor(oppKey);
+  const [away, home] = atHome ? [opp, mine] : [mine, opp];
   const league = fmt().key === 'summer' && C.pool.summerLeague ? C.pool.summerLeague : C.pool.league;
   const g = newGame({ away, home, league: leagueSummary(league), conditions: randomConditions(), park: fmt().park });
   g.career = {
-    mine: gm.home ? 1 : 0, sched: i, seen: 0,
+    mine: atHome ? 1 : 0, sched, playoff, seen: 0,
     timing: effectiveRatings(c.ratings, c.temps).timing,   // swing-window steps from boosts
     late,              // joins the lineup in the 2nd inning
     ejected: false,
@@ -704,10 +737,28 @@ function finishGame() {
   const them = g.score[1 - mi];
   const box = g.teams[mi].box[c.playerId] || blankLine();
   const won = us > them;
-  const pts = gamePoints(box, won);
-  const gm = c.schedule[g.career.sched];
-  gm.res = { us, them, line: todayLine(box), how: g.result?.how || '' };
-  if (us > them) c.record.w += 1; else if (us < them) c.record.l += 1; else c.record.t += 1;
+  let pts = gamePoints(box, won);
+  const po = g.career.playoff;
+  let poNote = '';
+  if (po) {
+    // Playoff game: into the bracket (a tie is replayed), then the rest of the bracket sims up to your next game.
+    const pl = c.playoffs;
+    const r = recordPlayoffGame(pl, po.id, po.gi, po.t1 === c.team ? us : them, po.t1 === c.team ? them : us);
+    if (r.tie) poNote = 'A tie after extras doesn\'t count in the playoffs. This game will be replayed.';
+    else {
+      simPlayoffs();
+      if (pl.champion === c.team) {
+        pts += 5;
+        c.titles = (c.titles || 0) + 1;
+        poNote = `${c.teamName} are the ${stop().label} champions! (+5 points)`;
+      } else if (isEliminated(pl, c.team)) poNote = `${c.teamName} ${pl.type === 'double' ? 'take their second loss and are out' : 'are knocked out'} of the playoffs.`;
+      else poNote = seriesNote(pl, po.id);
+    }
+  } else {
+    const gm = c.schedule[g.career.sched];
+    gm.res = { us, them, line: todayLine(box), how: g.result?.how || '' };
+    if (us > them) c.record.w += 1; else if (us < them) c.record.l += 1; else c.record.t += 1;
+  }
   c.season = addLine(c.season, box);
   c.career = addLine(c.career, box);
   c.points += pts;
@@ -728,13 +779,14 @@ function finishGame() {
   const recap = recentPlays(g);
   $('crGame').innerHTML = `
     <section class="aces-card cr-card">
-      <p class="cr-kicker">Final${g.result?.how ? ` · ${esc(g.result.how)}` : ''}</p>
+      <p class="cr-kicker">${po ? `Playoffs · ${esc(po.round)}${po.of > 1 ? `, game ${po.gi + 1}` : ''} · ` : ''}Final${g.result?.how ? ` · ${esc(g.result.how)}` : ''}</p>
       <h2 class="aces-card-title">${esc(g.teams[0].name)} ${g.score[0]}, ${esc(g.teams[1].name)} ${g.score[1]} · ${won ? 'Win' : us < them ? 'Loss' : 'Tie'}</h2>
       <p class="cr-muted">Your line: ${esc(todayLine(box) || '0 for 0')}</p>
       <div class="cr-tiles is-two">
         <div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div>
-        <div class="cr-tile"><b>${recText(c.record)}</b><span>${esc(c.teamName)}</span></div>
+        <div class="cr-tile"><b>${po ? (({ w, l }) => `${w}-${l}`)(playoffRecord(c.playoffs, c.team)) : recText(c.record)}</b><span>${esc(c.teamName)}${po ? ' in the playoffs' : ''}</span></div>
       </div>
+      ${poNote ? `<p class="cr-note">${esc(poNote)}</p>` : ''}
       ${g.career.ejected ? '<p class="cr-muted">You watched the rest from the parking lot.</p>' : ''}
       ${recap}
       ${c.pending ? '<p class="cr-note">Something happened after the game...</p>' : ''}
@@ -742,6 +794,126 @@ function finishGame() {
     </section>`;
   $('crBack').addEventListener('click', renderHub);
   show('crGame');
+}
+
+// ---------------------------------------------------------------------------
+// Playoffs
+// ---------------------------------------------------------------------------
+
+/** A team's strength for simming the other teams' seasons: average overall of its best nine. */
+function teamStrength(key) {
+  const ps = rosterOf(key).map((p) => p.ovr || 50).sort((a, b) => b - a).slice(0, 9);
+  return ps.length ? ps.reduce((s, v) => s + v, 0) / ps.length : 45;
+}
+
+async function startPlayoffs() {
+  const c = C.career;
+  const keys = teamKeys();
+  const strength = Object.fromEntries(keys.map((k) => [k, teamStrength(k)]));
+  const standings = leagueStandings({ mine: c.team, myRecord: c.record, strength, games: c.schedule.length });
+  const seeds = standings.map((r) => r.team);
+  // Fall: the league's 11-team double elimination. Summer: best of 3 every round.
+  const double = fmt().key === 'fall' && seeds.length === 11;
+  const data = double
+    ? generateDouble()
+    : generateBracket({ teams: seeds.length, bestOf: Object.fromEntries(ROUND_KEYS.map((k) => [k, fmt().key === 'summer' ? 3 : 1])) });
+  c.playoffs = { type: double ? 'double' : 'series', data, seeds, standings, log: [], champion: null };
+  simPlayoffs();
+  await save();
+  renderHub();
+}
+
+/** Score one game between two computer teams (replayed until someone wins). */
+function simCpuGame(nx) {
+  const league = fmt().key === 'summer' && C.pool.summerLeague ? C.pool.summerLeague : C.pool.league;
+  for (let tries = 0; tries < 5; tries += 1) {
+    const t1Home = nx.home === nx.t1;
+    const a = sideFor(t1Home ? nx.t2 : nx.t1);
+    const h = sideFor(t1Home ? nx.t1 : nx.t2);
+    const g = newGame({ away: a, home: h, league: leagueSummary(league), conditions: randomConditions(), park: fmt().park });
+    simToEnd(g);
+    const s1 = t1Home ? g.score[1] : g.score[0];
+    const s2 = t1Home ? g.score[0] : g.score[1];
+    if (s1 !== s2) return [s1, s2];
+  }
+  return nx.home === nx.t1 ? [1, 0] : [0, 1];
+}
+
+/** Play out computer games until it's your team's turn (or, with all, to the end). */
+function simPlayoffs({ all = false } = {}) {
+  const c = C.career;
+  const pl = c.playoffs;
+  for (let guard = 0; guard < 120; guard += 1) {
+    const nx = nextPlayoffGame(pl);
+    if (!nx) break;
+    if (!all && (nx.t1 === c.team || nx.t2 === c.team)) break;
+    if (nx.t1 === c.team || nx.t2 === c.team) {
+      // Only reached with all: your team plays too (simmed). Keep it out of your stats.
+      const [s1, s2] = simCpuGame(nx);
+      recordPlayoffGame(pl, nx.series.id, nx.gameIdx, s1, s2);
+      continue;
+    }
+    const [s1, s2] = simCpuGame(nx);
+    recordPlayoffGame(pl, nx.series.id, nx.gameIdx, s1, s2);
+  }
+}
+
+function seriesNote(pl, id) {
+  const e = [...pl.log].reverse().find((x) => x.id === id);
+  const s = [pl.data.round1, pl.data.quarterfinals, pl.data.semifinals, pl.data.finals, pl.data.winners, pl.data.losers, pl.data.championship].flat().filter(Boolean).find((x) => x.id === id);
+  if (!s || !e) return '';
+  const c = C.career;
+  const meFirst = e.t1 === c.team;
+  const mine = meFirst ? s.seriesWins1 : s.seriesWins2;
+  const theirs = meFirst ? s.seriesWins2 : s.seriesWins1;
+  const opp = capWords(meFirst ? e.t2 : e.t1);
+  if (s.games.length > 1) {
+    if (s.winner) return `${c.teamName} win the series ${mine}-${theirs} and move on.`;
+    return mine === theirs ? `Series tied ${mine}-${theirs} with ${opp}.` : `${mine > theirs ? `${c.teamName} lead` : `${opp} lead`} the series ${Math.max(mine, theirs)}-${Math.min(mine, theirs)}.`;
+  }
+  return s.winner && (s.winner === 1) === meFirst ? `${c.teamName} move on.` : `${c.teamName} drop to the losers' bracket. One more loss and you're out.`;
+}
+
+function playoffsCard(c) {
+  const pl = c.playoffs;
+  const nx = nextPlayoffGame(pl);
+  const mineNext = nx && (nx.t1 === c.team || nx.t2 === c.team);
+  const out = isEliminated(pl, c.team);
+  const rec = playoffRecord(pl, c.team);
+  const fmtLine = pl.type === 'double' ? 'Double elimination' : pl.data.format?.bestOf?.finals > 1 ? 'Best of 3, every round' : 'Single games';
+  let top;
+  if (pl.champion) {
+    top = `<h2 class="aces-card-title">${pl.champion === c.team ? `${esc(c.teamName)} are the champions!` : `${esc(capWords(pl.champion))} win the title`}</h2>
+      <p class="cr-muted">${esc(c.teamName)} went ${rec.w}-${rec.l} in the playoffs.</p>
+      <button type="button" class="aces-btn is-primary cr-wide" id="crEndSeason">Head into the offseason</button>`;
+  } else if (out) {
+    top = `<h2 class="aces-card-title">${esc(c.teamName)} are out</h2>
+      <p class="cr-muted">${rec.w}-${rec.l} in the playoffs. Watch the rest play out?</p>
+      <button type="button" class="aces-btn is-primary cr-wide" id="crSimPlayoffs">Sim the rest of the playoffs</button>`;
+  } else if (mineNext) {
+    const opp = nx.t1 === c.team ? nx.t2 : nx.t1;
+    const s = nx.series;
+    const series = s.games.length > 1 ? ` · Game ${nx.gameIdx + 1} (series ${nx.t1 === c.team ? s.seriesWins1 : s.seriesWins2}-${nx.t1 === c.team ? s.seriesWins2 : s.seriesWins1})` : '';
+    top = `<div class="cr-row">
+        <h2 class="aces-card-title">${swatch(c.team)}${esc(c.teamName)} ${nx.home === c.team ? 'vs' : 'at'} ${swatch(opp)}${esc(capWords(opp))} <span class="cr-muted">(#${seedOf(pl, opp)})</span></h2>
+        <button type="button" class="aces-btn is-primary" id="crPlay">${c.game ? 'Resume game' : 'Play game'}</button>
+      </div>
+      <p class="cr-muted">${esc(s.round)}${series} · Playoff record ${rec.w}-${rec.l}</p>`;
+  } else {
+    top = '<p class="cr-muted">Waiting on the rest of the bracket.</p>';
+  }
+  const recent = (pl.log || []).slice(-6).reverse();
+  return `<section class="aces-card cr-card cr-next">
+    <p class="cr-kicker">Playoffs · ${esc(fmtLine)} · Seed #${seedOf(pl, c.team)} of ${pl.seeds.length}</p>
+    ${top}
+    ${recent.length ? `<h3 class="cr-h3">Around the bracket</h3><ol class="cr-results">${recent.map((e) => {
+      const w = e.s1 > e.s2 ? e.t1 : e.t2;
+      return `<li><span>${esc(e.round)}${e.of > 1 ? `, g${e.game}` : ''}</span><span>${esc(capWords(w))} ${Math.max(e.s1, e.s2)}-${Math.min(e.s1, e.s2)}</span><span class="cr-muted">over ${esc(capWords(w === e.t1 ? e.t2 : e.t1))}</span></li>`;
+    }).join('')}</ol>` : ''}
+    <details class="cr-seeds"><summary>Final standings and seeds</summary>
+      <ol>${pl.standings.map((r) => `<li class="${r.team === c.team ? 'is-me' : ''}">${swatch(r.team)}${esc(capWords(r.team))} <span class="cr-muted">${r.w}-${r.l}${r.t ? `-${r.t}` : ''}</span></li>`).join('')}</ol>
+    </details>
+  </section>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -1078,7 +1250,7 @@ if (!user) {
     if (C.career) {
       const c = C.career;
       c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
-      c.chains ??= {}; c.vars ??= {}; c.mascot ??= ''; c.skillPts ??= {};
+      c.chains ??= {}; c.vars ??= {}; c.mascot ??= ''; c.skillPts ??= {}; c.playoffs ??= null; c.titles ??= 0;
       c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
       if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
     }
