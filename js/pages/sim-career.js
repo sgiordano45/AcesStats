@@ -275,6 +275,7 @@ function startSeason() {
   c.schedule = makeSchedule(c.team, teamKeys(), stop().games);
   c.record = { w: 0, l: 0, t: 0 };
   c.season = blankLine();
+  c.subsUsed = [];   // each player can sub once a season
   resetEndedChains(c);
 }
 
@@ -295,6 +296,8 @@ function renderHub() {
     offEvent = advanceOffseason();
     save();   // keep the offseason's rolls (who's on the board for this step) if the page is left
     main = offEvent ? '<section class="aces-card cr-card cr-event" id="crEvent"></section>' : offseasonCard(c);
+  } else if (c.pregame) {
+    main = crunchCard(c);
   } else if (done && !c.playoffs) {
     main = `<section class="aces-card cr-card">
       <p class="cr-kicker">Year ${c.year} · ${esc(st.label)}</p>
@@ -346,14 +349,16 @@ function renderHub() {
     ${played.length ? `<section class="aces-card cr-card">
       <h3 class="cr-h3">Results</h3>
       <ol class="cr-results">${played.slice().reverse().map((x) => {
-        const r = x.res.forfeit ? 'W' : x.res.us > x.res.them ? 'W' : x.res.us < x.res.them ? 'L' : 'T';
-        return `<li><span>${x.home ? 'vs' : 'at'} ${esc(capWords(x.opp))}</span><span class="${r === 'W' ? 'is-win' : r === 'L' ? 'is-loss' : ''}">${r} ${x.res.us}-${x.res.them}${x.res.forfeit ? ' (forfeit)' : ''}</span><span class="cr-muted">${esc(x.res.line || '')}</span></li>`;
+        const r = x.res.forfeitLoss ? 'L' : x.res.forfeit ? 'W' : x.res.us > x.res.them ? 'W' : x.res.us < x.res.them ? 'L' : 'T';
+        const score = x.res.forfeitLoss ? 'Forfeit' : `${x.res.us}-${x.res.them}${x.res.forfeit ? ' (forfeit)' : ''}`;
+        return `<li><span>${x.home ? 'vs' : 'at'} ${esc(capWords(x.opp))}</span><span class="${r === 'W' ? 'is-win' : r === 'L' ? 'is-loss' : ''}">${r} ${score}</span><span class="cr-muted">${esc(x.res.line || '')}${x.res.short && x.res.short < 9 ? ` · played with ${x.res.short}` : ''}</span></li>`;
       }).join('')}</ol>
     </section>` : ''}
     <p class="cr-foot"><button type="button" class="aces-btn is-ghost" id="crReset">Start a new career</button></p>`;
 
   $('crPlay')?.addEventListener('click', () => (c.game ? resumeGame() : c.playoffs ? startPlayoffGame() : startGame(i)));
   $('crStartPlayoffs')?.addEventListener('click', startPlayoffs);
+  $('crHub').querySelectorAll('[data-crunch]').forEach((b) => b.addEventListener('click', () => crunchAction(b.dataset.crunch)));
   $('crSimPlayoffs')?.addEventListener('click', async () => { simPlayoffs({ all: true }); await save(); renderHub(); });
   if (c.mascot && $('crMascotHub')) mountMascot($('crMascotHub'), c.mascot, { always: true });
   if (pending) {
@@ -437,10 +442,10 @@ function rosterOf(key) {
   return [me(), ...mates];
 }
 
-function sideFor(key, { mine = false, late = false } = {}) {
+function sideFor(key, { mine = false, late = false, ids: given = null, extra = [] } = {}) {
   const c = C.career;
-  const roster = rosterOf(key);
-  let ids = showUp(roster);
+  const roster = [...rosterOf(key), ...extra];
+  let ids = given ? [...given] : showUp(roster);
   if (mine && !ids.includes(c.playerId)) ids = [c.playerId, ...ids];
   const ps = ids.map((id) => roster.find((p) => p.id === id)).filter(Boolean);
   // Late (500 unread): he's on the roster but not in the lineup or the field until the 2nd inning.
@@ -460,7 +465,7 @@ function sideFor(key, { mine = false, late = false } = {}) {
 
 function startGame(i) {
   const gm = C.career.schedule[i];
-  beginGame({ opp: gm.opp, home: gm.home, sched: i, playoff: null });
+  preGame({ opp: gm.opp, home: gm.home, sched: i, playoff: null });
 }
 
 /** Your next playoff game. */
@@ -468,7 +473,7 @@ function startPlayoffGame() {
   const c = C.career;
   const nx = nextPlayoffGame(c.playoffs);
   if (!nx || (nx.t1 !== c.team && nx.t2 !== c.team)) { renderHub(); return; }
-  beginGame({
+  preGame({
     opp: nx.t1 === c.team ? nx.t2 : nx.t1,
     home: nx.home === c.team,
     sched: -1,
@@ -476,10 +481,10 @@ function startPlayoffGame() {
   });
 }
 
-function beginGame({ opp: oppKey, home: atHome, sched, playoff }) {
+function beginGame({ opp: oppKey, home: atHome, sched, playoff }, { ids = null, sub = null } = {}) {
   const c = C.career;
   const late = !!c.lateNext;
-  const mine = sideFor(c.team, { mine: true, late });
+  const mine = sideFor(c.team, { mine: true, late, ids: ids ? [...ids, ...(sub ? [sub.id] : [])] : null, extra: sub ? [sub] : [] });
   const opp = sideFor(oppKey);
   // Revenge game against the super team: +5 power.
   if (c.rival && oppKey === c.rival && mine.roster[c.playerId]) mine.roster[c.playerId].ratings.power = Math.min(80, mine.roster[c.playerId].ratings.power + 5);
@@ -488,6 +493,8 @@ function beginGame({ opp: oppKey, home: atHome, sched, playoff }) {
   const g = newGame({ away, home, league: leagueSummary(league), conditions: randomConditions(), park: fmt().park });
   g.career = {
     mine: atHome ? 1 : 0, sched, playoff, seen: 0,
+    short: ids ? ids.length + (sub ? 1 : 0) : 0,   // how many showed, when it was 8 or fewer
+    sub: sub ? sub.name : '',
     timing: effectiveRatings(c.ratings, c.temps).timing,   // swing-window steps from boosts
     late,              // joins the lineup in the 2nd inning
     ejected: false,
@@ -822,8 +829,13 @@ function finishGame() {
     }
   } else {
     const gm = c.schedule[g.career.sched];
-    gm.res = { us, them, line: todayLine(box), how: g.result?.how || '' };
+    gm.res = { us, them, line: todayLine(box), how: g.result?.how || '', short: g.career.short || 0 };
     if (us > them) c.record.w += 1; else if (us < them) c.record.l += 1; else c.record.t += 1;
+  }
+  if (g.career.short && g.career.short < 9 && won) {
+    c.vibes = Math.min(2, (c.vibes || 0) + 1);
+    c.vibesClock = 0;
+    poNote = [poNote, `Won with only ${g.career.short}${g.career.sub ? ` (and ${g.career.sub} subbing)` : ''}. Team vibes +1.`].filter(Boolean).join(' ');
   }
   c.season = addLine(c.season, box);
   c.career = addLine(c.career, box);
@@ -860,6 +872,225 @@ function finishGame() {
     </section>`;
   $('crBack').addEventListener('click', renderHub);
   show('crGame');
+}
+
+// ---------------------------------------------------------------------------
+// Attendance: the roster crunch
+// ---------------------------------------------------------------------------
+// Fall: 8 plays (the other team lends a courtesy catcher); with 7 it's a sub or
+// a forfeit (or try to move it). Summer: 8 is the minimum (three outfielders
+// and a borrowed catcher), no subs. Captains make the calls; anyone can blow up
+// the group chat. Team vibes help guys show up; your mood helps get a game moved.
+
+const CRUNCH = Object.freeze({
+  bail: 0.25,          // chance someone bails at the last minute (0.07 less per step of good vibes)
+  callIn: 0.6,         // a guy you call in when you're short says yes (0.1 more per step of vibes)
+  begBase: 0.35,       // group chat: chance someone comes after all
+  moveBase: 0.45,      // the other captain agrees to move it
+  subAtField: 0.85,    // a sub who's already at the field says yes
+  subAway: 0.45        // one who'd have to drive over
+});
+
+/** Who shows up tonight (you always do). Good vibes help; then maybe a last-minute bail or two. */
+function rollAttendance() {
+  const c = C.career;
+  const roster = rosterOf(c.team);
+  const v = c.vibes || 0;
+  const most = Math.max(1, ...roster.map((p) => p.line?.g || 0));
+  const chance = (p) => Math.min(0.97, Math.max(0.15, Math.min(0.95, Math.max(0.25, (p.line?.g || 0) / most)) + 0.04 * v));
+  const here = new Set(roster.filter((p) => p.id === c.playerId || Math.random() < chance(p)).map((p) => p.id));
+  const rest = roster.filter((p) => !here.has(p.id)).sort((a, b) => chance(b) - chance(a));
+  // Short? Call guys in, likeliest first; not everyone picks up.
+  const pCall = Math.min(0.9, Math.max(0.3, CRUNCH.callIn + 0.1 * v));
+  while (here.size < Math.min(8, roster.length) && rest.length) { const p = rest.shift(); if (Math.random() < pCall) here.add(p.id); }
+  const pBail = Math.min(0.4, Math.max(0.05, CRUNCH.bail - 0.07 * v));
+  let bails = Math.random() < pBail ? (Math.random() < pBail / 2 ? 2 : 1) : 0;
+  const others = [...here].filter((id) => id !== c.playerId);
+  while (bails > 0 && others.length) { here.delete(others.splice(Math.floor(Math.random() * others.length), 1)[0]); bails -= 1; }
+  return roster.filter((p) => here.has(p.id)).map((p) => p.id);
+}
+
+/** Check attendance before a game: 9+ just plays; 8 or fewer brings up the crunch. */
+function preGame(spec) {
+  const c = C.career;
+  const ids = rollAttendance();
+  if (ids.length >= 9) { beginGame(spec, { ids }); return; }
+  c.pregame = { spec, ids, begged: false, moveTried: false, subTried: [], sub: null, candidates: null, log: [] };
+  save();
+  renderHub();
+}
+
+const captainName = () => {
+  const c = C.career;
+  c.captains ??= {};
+  if (!c.captains[c.team]) {
+    const mates = rosterOf(c.team).filter((p) => p.id !== c.playerId);
+    c.captains[c.team] = mates.length ? mates[Math.floor(Math.random() * mates.length)].name : 'Your captain';
+  }
+  return c.captains[c.team];
+};
+
+/** Three possible subs from other teams (each can sub once a season); some are already at the field. */
+function subCandidates() {
+  const c = C.career;
+  const pg = c.pregame;
+  if (pg.candidates) return pg.candidates;
+  const used = new Set(c.subsUsed || []);
+  const pool = Object.entries(leagueRosters()).filter(([k]) => k !== c.team)
+    .flatMap(([k, ps]) => ps.map((p) => ({ id: p.id, name: p.name, team: k, ovr: p.ovr || 50 })))
+    .filter((p) => !used.has(p.id));
+  const out = [];
+  while (out.length < 3 && pool.length) {
+    const p = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
+    out.push({ ...p, atField: Math.random() < 0.5 });
+  }
+  pg.candidates = out;
+  return out;
+}
+
+function crunchCard(c) {
+  const pg = c.pregame;
+  const n = pg.ids.length + (pg.sub ? 1 : 0);
+  const fall = fmt().key === 'fall';
+  const cap = c.captain;
+  const canPlay = n >= 8;
+  let text;
+  if (canPlay) {
+    text = fall
+      ? `You can play with ${n}: the other team lends a courtesy catcher who can't make plays.`
+      : `You can play with ${n}: three outfielders and a borrowed catcher. Expect a slugfest.`;
+  } else if (fall && n === 7) {
+    text = 'Seven isn\'t enough. It\'s a sub or a forfeit, unless the other captain will move the game.';
+  } else {
+    text = `${n} isn't enough to play${fall ? '' : ', and there are no subs in summer'}. ${cap ? 'Move it, beg, or forfeit.' : `${captainName()} is scrambling.`}`;
+  }
+  const btn = (act, label, primary = false) => `<button type="button" class="aces-btn${primary ? ' is-primary' : ''}" data-crunch="${esc(act)}">${esc(label)}</button>`;
+  const buttons = [];
+  if (canPlay) buttons.push(btn('play', `Play with ${n}`, true));
+  if (!pg.begged) buttons.push(btn('beg', 'Blow up the group chat'));
+  if (!canPlay && cap) {
+    if (fall && n === 7 && !pg.sub) {
+      for (const s of subCandidates().filter((x) => !pg.subTried.includes(x.id))) {
+        buttons.push(btn(`sub:${s.id}`, `Ask ${s.name} (${capWords(s.team)}, ${s.atField ? 'already at the field' : 'would have to drive over'}) to sub`));
+      }
+    }
+    if (!pg.spec.playoff && !pg.moveTried) buttons.push(btn('move', 'Ask the other captain to move the game'));
+    buttons.push(btn('forfeit', 'Forfeit'));
+  }
+  if (!canPlay && !cap) buttons.push(btn('captain', `Let ${captainName()} handle it`));
+  return `<section class="aces-card cr-card cr-event">
+    <p class="cr-kicker">${cap ? 'Captain\'s problem' : 'Roster crunch'}</p>
+    <h2 class="aces-card-title">Only ${n} ${canPlay ? 'tonight' : 'showed up'}</h2>
+    <p>${esc(text)}</p>
+    ${pg.log.map((l) => `<p class="cr-note">${esc(l)}</p>`).join('')}
+    <div class="cr-choices">${buttons.join('')}</div>
+  </section>`;
+}
+
+async function crunchAction(act) {
+  const c = C.career;
+  const pg = c.pregame;
+  if (!pg) return;
+  const subPlayer = (id) => {
+    for (const ps of Object.values(leagueRosters())) {
+      const p = ps.find((x) => x.id === id);
+      if (p) return { ...p, team: c.teamName, line: { ...(p.line || {}), g: 99 } };
+    }
+    return null;
+  };
+  if (act === 'play') {
+    const sub = pg.sub ? subPlayer(pg.sub) : null;
+    const spec = pg.spec;
+    const ids = pg.ids;
+    c.pregame = null;
+    beginGame(spec, { ids, sub });
+    return;
+  }
+  if (act === 'beg') {
+    pg.begged = true;
+    const p = Math.min(0.8, Math.max(0.1, CRUNCH.begBase + 0.12 * (c.vibes || 0)));
+    const missing = rosterOf(c.team).filter((x) => !pg.ids.includes(x.id));
+    if (missing.length && Math.random() < p) {
+      const who = missing[Math.floor(Math.random() * missing.length)];
+      pg.ids.push(who.id);
+      pg.log.push(`${who.name}: "ugh fine, leaving now." That's one more.`);
+    } else {
+      c.mood = Math.max(-2, (c.mood || 0) - 1);
+      pg.log.push('Three thumbs-up reactions and nobody coming. Mood -1.');
+    }
+  } else if (act.startsWith('sub:')) {
+    const id = act.slice(4);
+    const cand = subCandidates().find((x) => x.id === id);
+    pg.subTried.push(id);
+    if (cand && Math.random() < (cand.atField ? CRUNCH.subAtField : CRUNCH.subAway)) {
+      pg.sub = id;
+      c.subsUsed = [...(c.subsUsed || []), id];
+      pg.log.push(`${cand.name} is in. That's his one sub for the season.`);
+    } else if (cand) pg.log.push(`${cand.name} can't make it.`);
+  } else if (act === 'move') {
+    pg.moveTried = true;
+    const p = Math.min(0.8, Math.max(0.15, CRUNCH.moveBase + 0.1 * (c.mood || 0)));
+    if (Math.random() < p) { moveGame(); return; }
+    pg.log.push('The other captain says no. They have their guys.');
+  } else if (act === 'forfeit') {
+    forfeitGame();
+    return;
+  } else if (act === 'captain') {
+    // The captain's call: a sub if he can get one, else try to move it, else forfeit.
+    const fall = fmt().key === 'fall';
+    if (fall && pg.ids.length === 7) {
+      const cand = subCandidates().sort((a, b) => Number(b.atField) - Number(a.atField))[0];
+      if (cand && Math.random() < (cand.atField ? CRUNCH.subAtField : CRUNCH.subAway)) {
+        pg.sub = cand.id;
+        c.subsUsed = [...(c.subsUsed || []), cand.id];
+        pg.log.push(`${captainName()} gets ${cand.name} to sub. Game on.`);
+        await save();
+        renderHub();
+        return;
+      }
+    }
+    if (!pg.spec.playoff && Math.random() < CRUNCH.moveBase) { pg.log.push(`${captainName()} gets the game moved.`); moveGame(); return; }
+    forfeitGame(`${captainName()} calls it. Forfeit.`);
+    return;
+  }
+  await save();
+  renderHub();
+}
+
+/** The game moves to the end of the schedule. */
+async function moveGame() {
+  const c = C.career;
+  const i = c.pregame.spec.sched;
+  const [gm] = c.schedule.splice(i, 1);
+  c.schedule.push(gm);
+  c.pregame = null;
+  showToast(`Game moved: ${gm.home ? 'vs' : 'at'} ${capWords(gm.opp)} is now the last game of the season.`, 'info');
+  await save();
+  renderHub();
+}
+
+/** Forfeit: a loss, and it stings the whole team. */
+async function forfeitGame(lead = '') {
+  const c = C.career;
+  const { spec } = c.pregame;
+  c.pregame = null;
+  c.vibes = Math.max(-2, (c.vibes || 0) - 1);
+  c.vibesClock = 0;
+  c.mood = Math.max(-2, (c.mood || 0) - 1);
+  if (spec.playoff) {
+    const pl = c.playoffs;
+    const meFirst = spec.playoff.t1 === c.team;
+    recordPlayoffGame(pl, spec.playoff.id, spec.playoff.gi, meFirst ? 0 : 7, meFirst ? 7 : 0);
+    simPlayoffs();
+  } else {
+    const gm = c.schedule[spec.sched];
+    gm.res = { us: 0, them: 7, line: 'Forfeit', forfeitLoss: true };
+    c.record.l += 1;
+  }
+  afterGame(c);
+  showToast(`${lead ? `${lead} ` : ''}Forfeit loss. Team vibes -1, mood -1.`, 'info');
+  await save();
+  renderHub();
 }
 
 // ---------------------------------------------------------------------------
@@ -1507,6 +1738,7 @@ if (!user) {
       const c = C.career;
       c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
       c.chains ??= {}; c.vars ??= {}; c.mascot ??= ''; c.skillPts ??= {}; c.playoffs ??= null; c.titles ??= 0;
+      c.pregame ??= null; c.subsUsed ??= [];
       c.off ??= null; c.league ??= null; c.lastStandings ??= []; c.mods ??= {}; c.rival ??= ''; c.awards ??= [];
       // Careers that reached the offseason before it existed: start it properly.
       if (calendarStop(c.stop).kind === 'offseason' && !c.off) c.off = { steps: [...(calendarStop(c.stop).steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
