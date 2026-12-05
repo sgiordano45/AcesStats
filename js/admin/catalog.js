@@ -12,6 +12,7 @@ export const ADMIN_GROUPS = [
     ['admin/offseason.html', 'Offseason hub', 'Rosters, schedule and the draft', 'league-staff'],
     ['offseason-roster.html', 'Offseason rosters', 'Team assignments for next season', 'league-staff'],
     ['draft.html', 'Snake draft', 'Run the live draft', 'league-staff'],
+    ['admin/draft-order.html', 'FA draft order', 'Blend record with bWAR lost to set the free agent draft order', 'league-staff'],
     ['admin/playoff-eligibility.html', 'Playoff eligibility', 'Who has played enough games', 'league-staff'],
     ['playoffs.html', 'Playoff bracket', 'Set, lock and publish the bracket', 'league-staff']
   ] },
