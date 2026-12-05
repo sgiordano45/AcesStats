@@ -224,7 +224,7 @@ function playerCards(p, league) {
   if (both) {
     const a = ss.summer; const b = ss.fall;
     const diff = b.avg - a.avg;
-    const verdict = Math.abs(diff) < 0.015 ? 'Same guy all year. Consistency.' : diff > 0 ? `Fall you was ${avg(Math.abs(diff))} better.` : `Summer you was ${avg(Math.abs(diff))} better.`;
+    const verdict = Math.abs(diff) < 0.015 ? 'Same hitter all year. Consistency.' : diff > 0 ? `You hit ${avg(Math.abs(diff))} higher in the Fall.` : `You hit ${avg(Math.abs(diff))} higher in the Summer.`;
     const col = (s, x) => `<div class="wr-vs-col"><h3>${SEASON[s]}</h3><span class="wr-chip" style="--chip:${teamTheme(x.team).color}">${esc(x.team)}</span>
       <dl><dt>AVG</dt><dd>${avg(x.avg)}</dd><dt>OBP</dt><dd>${avg(x.obp)}</dd><dt>H</dt><dd>${x.h}</dd><dt>R</dt><dd>${x.r}</dd><dt>G</dt><dd>${x.g}</dd>${x.bpi !== null && x.bpi !== undefined ? `<dt>acesBPI</dt><dd>${Number(x.bpi).toFixed(1)}</dd>` : ''}</dl></div>`;
     add('vs', `
