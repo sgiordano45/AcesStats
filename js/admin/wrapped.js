@@ -18,6 +18,7 @@ import { getAllSeasons } from '../data/seasons.js';
 import { getSeasonGames } from '../data/games.js';
 import { getSeasonAwards } from '../data/awards.js';
 import { normalizeGames } from '../domain/standings.js';
+import { timeSortValue } from '../domain/dates.js';
 import { battingCounts, pitchingCounts, QUALIFIERS } from '../domain/stats.js';
 import { parseStatSeasonId, seasonLabel, seasonSortKey, inningsValue } from '../domain/season-ids.js';
 import { statIdOf, toStatId } from '../domain/player-id.js';
@@ -498,7 +499,7 @@ async function build(year, col) {
         runnerUp: !!(champions[sid]?.runnerUp && lc(champions[sid].runnerUp) === key) || !!(inFinal && lc(cg.winner) !== key),
         mvp: lc(champions[sid]?.champion) === key ? champions[sid]?.mvp || '' : '',
         playoffRun: norm[sid].filter((g) => g.type === 'playoff' && g.result && (lc(g.home) === key || lc(g.away) === key))
-          .sort((a, b) => (a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0))
+          .sort((a, b) => (a.dateKey !== b.dateKey ? (a.dateKey < b.dateKey ? -1 : 1) : timeSortValue(a.time) - timeSortValue(b.time)))
           .map((g) => { const home = lc(g.home) === key; return { dateKey: g.dateKey, round: g.round || '', opp: home ? g.away : g.home, us: home ? g.homeScore : g.awayScore, them: home ? g.awayScore : g.homeScore, won: g.result === (home ? 'home' : 'away') }; }),
         final: inFinal ? { opp: lc(cg.home) === key ? cg.away : cg.home, us: lc(cg.home) === key ? cg.homeScore : cg.awayScore, them: lc(cg.home) === key ? cg.awayScore : cg.homeScore, won: lc(cg.winner) === key } : null,
         players: regulars.length, subs: members.length - regulars.length,
