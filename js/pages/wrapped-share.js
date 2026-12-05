@@ -67,11 +67,12 @@ export async function drawStory(card, { year, subject, theme, mode }) {
   canvas.width = W;
   canvas.height = H;
   const g = canvas.getContext('2d');
-  const accent = card.gold ? '#fff4c2' : theme?.accent || '#9ae6b4';
+  const accent = card.gold ? '#fff4c2' : card.silver ? '#f1f5f9' : theme?.accent || '#9ae6b4';
 
   // Background
   const bg = g.createLinearGradient(0, 0, W * 0.4, H);
   if (card.gold) { bg.addColorStop(0, '#b8860b'); bg.addColorStop(0.55, '#8a6508'); bg.addColorStop(1, '#2b1d02'); }
+  else if (card.silver) { bg.addColorStop(0, '#8b95a3'); bg.addColorStop(0.55, '#4b5563'); bg.addColorStop(1, '#111827'); }
   else { bg.addColorStop(0, theme?.bg1 || '#1f3a12'); bg.addColorStop(1, theme?.bg2 || '#0b0f19'); }
   g.fillStyle = bg;
   g.fillRect(0, 0, W, H);

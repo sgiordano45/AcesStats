@@ -168,7 +168,7 @@ async function loadChampions() {
     getDocs(collection(db, 'champions')).catch(() => ({ docs: [] })),
     getDocs(collection(db, 'runnerUps')).catch(() => ({ docs: [] }))
   ]);
-  c.docs.forEach((d) => { const v = d.data(); const sid = parseStatSeasonId(v.seasonId || d.id).id || d.id; out[sid] = { champion: v.team || '', runnerUp: v.runnerUp || '' }; });
+  c.docs.forEach((d) => { const v = d.data(); const sid = parseStatSeasonId(v.seasonId || d.id).id || d.id; out[sid] = { champion: v.team || '', runnerUp: v.runnerUp || '', mvp: v.mvp || '' }; });
   r.docs.forEach((d) => { const v = d.data(); const sid = parseStatSeasonId(v.seasonId || d.id).id || d.id; if (out[sid] && !out[sid].runnerUp) out[sid].runnerUp = v.runnerUp || ''; });
   return out;
 }
@@ -235,6 +235,14 @@ async function build(year, col) {
     loadSpecialBadges(sids)
   ]);
   const norm = Object.fromEntries(sids.map((sid, i) => [sid, gamesBySid[i]]));
+  // No champions doc yet (Season results not saved on the admin home): take the title game's winner.
+  sids.forEach((sid) => {
+    if (champions[sid]?.champion) return;
+    const g = championshipGame(norm[sid]);
+    if (!g?.winner) return;
+    champions[sid] = { champion: g.winner, runnerUp: lc(g.winner) === lc(g.home) ? g.away : g.home, mvp: '' };
+    log(`${seasonLabel(sid)}: no champions doc, so ${g.winner} (won the title game) is the champion.`, 'warning');
+  });
   const badges = Object.fromEntries(sids.map((sid, i) => [sid, badgesBySid[i]]));
   const awards = sids.flatMap((sid, i) => awardsBySid[i].map((a) => ({
     sid, cat: a.category || a.Award || a.award || 'Award', name: a.playerName || a.Player || '', team: a.teamName || a.team || a.Team || ''
@@ -403,7 +411,23 @@ async function build(year, col) {
       const won = g && lc(g.winner) === lc(s.team);
       const us = g ? (lc(g.home) === lc(s.team) ? g.homeScore : g.awayScore) : null;
       const them = g ? (lc(g.home) === lc(s.team) ? g.awayScore : g.homeScore) : null;
-      return { sid: s.sid, team: s.team, opp: g ? (lc(g.home) === lc(s.team) ? g.away : g.home) : '', score: won && g.hasScores ? `${us}-${them}` : '' };
+      const sp = sumLine(lines[rows.indexOf(row)].bat.filter((x) => x.sid === s.sid && x.playoff));
+      return {
+        sid: s.sid, team: s.team, opp: g ? (lc(g.home) === lc(s.team) ? g.away : g.home) : '', score: won && g.hasScores ? `${us}-${them}` : '',
+        mvp: !!champions[s.sid]?.mvp && (lc(champions[s.sid].mvp) === lc(row.name) || toStatId(champions[s.sid].mvp) === row.id),
+        playoff: sp.g ? { g: sp.g, ab: sp.ab, h: sp.h, r: sp.r, bb: sp.bb, avg: sp.avg } : null
+      };
+    });
+    const runnerUps = Object.values(row.bySeason).filter((s) => s.runnerUp && !s.champion).map((s) => {
+      const g = championshipGame(norm[s.sid], champions[s.sid]?.champion);
+      const inIt = g && (lc(g.home) === lc(s.team) || lc(g.away) === lc(s.team));
+      const us = inIt ? (lc(g.home) === lc(s.team) ? g.homeScore : g.awayScore) : null;
+      const them = inIt ? (lc(g.home) === lc(s.team) ? g.awayScore : g.homeScore) : null;
+      const sp = sumLine(lines[rows.indexOf(row)].bat.filter((x) => x.sid === s.sid && x.playoff));
+      return {
+        sid: s.sid, team: s.team, champion: champions[s.sid]?.champion || '', score: inIt && g.hasScores ? `${us}-${them}` : '',
+        playoff: sp.g ? { g: sp.g, ab: sp.ab, h: sp.h, r: sp.r, bb: sp.bb, avg: sp.avg } : null
+      };
     });
     const myAwards = awards.filter((x) => x.name && (toStatId(x.name) === row.id || lc(x.name) === lc(row.name))).map(({ sid, cat }) => ({ sid, cat }));
     const prior = row.person.prior.seasons ? {
@@ -421,7 +445,7 @@ async function build(year, col) {
       power: row.a.power, pitching: row.a.pitching, timeline: row.a.timeline,
       ranks, pct, persona,
       badges: row.badges,
-      awards: myAwards, titles,
+      awards: myAwards, titles, runnerUps,
       milestones: milestonesCrossed(row.person.career, yearAgg),
       prior,
       teamChanged: !!(row.bySeason.summer?.team && row.bySeason.fall?.team && lc(row.bySeason.summer.team) !== lc(row.bySeason.fall.team))
@@ -472,6 +496,10 @@ async function build(year, col) {
         sid, ...rec, teamGames: tg,
         champion: !!(champions[sid]?.champion && lc(champions[sid].champion) === key),
         runnerUp: !!(champions[sid]?.runnerUp && lc(champions[sid].runnerUp) === key) || !!(inFinal && lc(cg.winner) !== key),
+        mvp: lc(champions[sid]?.champion) === key ? champions[sid]?.mvp || '' : '',
+        playoffRun: norm[sid].filter((g) => g.type === 'playoff' && g.result && (lc(g.home) === key || lc(g.away) === key))
+          .sort((a, b) => (a.dateKey < b.dateKey ? -1 : a.dateKey > b.dateKey ? 1 : 0))
+          .map((g) => { const home = lc(g.home) === key; return { dateKey: g.dateKey, round: g.round || '', opp: home ? g.away : g.home, us: home ? g.homeScore : g.awayScore, them: home ? g.awayScore : g.homeScore, won: g.result === (home ? 'home' : 'away') }; }),
         final: inFinal ? { opp: lc(cg.home) === key ? cg.away : cg.home, us: lc(cg.home) === key ? cg.homeScore : cg.awayScore, them: lc(cg.home) === key ? cg.awayScore : cg.homeScore, won: lc(cg.winner) === key } : null,
         players: regulars.length, subs: members.length - regulars.length,
         leaders: {

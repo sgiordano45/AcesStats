@@ -462,9 +462,12 @@ export function teamGamesPlayed(normGames, teamName) {
 
 /** The deciding championship game of a season from normalized games, or null. */
 export function championshipGame(normGames, champion = '') {
+  // Newest first; on the same day the later game wins (an "if necessary" game follows the first final).
+  const late = (g) => (/necessary/i.test(g.round || '') ? 1 : 0);
   const finals = normGames
     .filter((g) => g.type === 'playoff' && g.result && /champ|final/i.test(g.round || '') && !/semi|quarter/i.test(g.round || ''))
-    .sort((a, b) => (a.dateKey < b.dateKey ? 1 : a.dateKey > b.dateKey ? -1 : 0));
+    .sort((a, b) => (a.dateKey !== b.dateKey ? (a.dateKey < b.dateKey ? 1 : -1)
+      : late(b) - late(a) || String(b.time || '').localeCompare(String(a.time || ''))));
   const c = String(champion || '').toLowerCase();
   return finals.find((g) => !c || g.winner.toLowerCase() === c) || finals[0] || null;
 }

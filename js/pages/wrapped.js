@@ -405,12 +405,28 @@ function playerCards(p, league) {
     add('titles', `
       <p class="wr-kicker">${champ ? `Champion${p.titles.length > 1 ? ' x2' : ''}` : 'Hardware'}</p>
       ${champ ? `<div class="wr-trophy">${'\u{1F3C6}'.repeat(p.titles.length)}</div>
-        ${p.titles.map((x) => `<h2 class="wr-title">${esc(SEASON[x.sid.split('-')[1]] || x.sid)} ${S.year} with ${esc(x.team)}</h2>${x.opp ? `<p class="wr-label">Beat ${esc(x.opp)}${x.score ? ` ${esc(x.score)}` : ''} in the final</p>` : ''}`).join('')}` : ''}
+        ${p.titles.map((x) => `<h2 class="wr-title">${esc(SEASON[x.sid.split('-')[1]] || x.sid)} ${S.year} with ${esc(x.team)}</h2>${x.opp ? `<p class="wr-label">Beat ${esc(x.opp)}${x.score ? ` ${esc(x.score)}` : ''} in the final</p>` : ''}
+          ${x.mvp ? '<p class="wr-lead"><span class="wr-tag">\u2B50 Playoff MVP</span></p>' : ''}
+          ${x.playoff ? `<div class="wr-tiles">${tile(x.playoff.g, 'Playoff games')}${tile(`${x.playoff.h}-${x.playoff.ab}`, 'H-AB')}${tile(avg(x.playoff.avg), 'AVG')}${tile(x.playoff.r, 'Runs')}</div>` : ''}`).join('')}` : ''}
       ${p.awards?.length ? `<ul class="wr-list is-awards">${p.awards.map((a) => `<li>\u{1F3C5} ${esc(a.cat)} <small>${esc(SEASON[a.sid.split('-')[1]] || '')}</small></li>`).join('')}</ul>` : ''}
       <p class="wr-lead">${champ ? 'Forever on the champions page.' : 'Recognized by the league.'}</p>`,
-    { kicker: champ ? 'Champion' : 'Hardware', big: champ ? '\u{1F3C6}' : '\u{1F3C5}', title: champ ? p.titles.map((x) => `${SEASON[x.sid.split('-')[1]]} ${S.year} with ${x.team}`).join(' + ') : '', rows: (p.awards || []).map((a) => [a.cat, SEASON[a.sid.split('-')[1]] || '']) });
+    { kicker: champ ? 'Champion' : 'Hardware', big: champ ? '\u{1F3C6}' : '\u{1F3C5}', title: champ ? p.titles.map((x) => `${SEASON[x.sid.split('-')[1]]} ${S.year} with ${x.team}`).join(' + ') : '', bigLabel: champ && p.titles[0].opp ? `Beat ${p.titles[0].opp}${p.titles[0].score ? ` ${p.titles[0].score}` : ''} in the final` : '', rows: [...(p.titles || []).filter((x) => x.mvp).map(() => ['Playoff MVP', '\u2B50']), ...(p.titles || []).filter((x) => x.playoff).map((x) => ['Playoffs', `${x.playoff.h}-for-${x.playoff.ab}, ${x.playoff.r} R`]), ...(p.awards || []).map((a) => [a.cat, SEASON[a.sid.split('-')[1]] || ''])] });
     cards[cards.length - 1].gold = !!champ;
   }
+
+  // 14b. Runner-up
+  (p.runnerUps || []).forEach((x, i) => {
+    const season = SEASON[x.sid.split('-')[1]] || '';
+    add(`runnerup-${i}`, `
+      <p class="wr-kicker">${season} ${S.year} runner-up</p>
+      <div class="wr-trophy">\u{1F948}</div>
+      <h2 class="wr-title">${esc(x.team)} made the final</h2>
+      ${x.champion ? `<p class="wr-label">Fell to ${esc(x.champion)}${x.score ? ` ${esc(x.score)}` : ''} in the championship</p>` : ''}
+      ${x.playoff ? `<div class="wr-tiles">${tile(x.playoff.g, 'Playoff games')}${tile(`${x.playoff.h}-${x.playoff.ab}`, 'H-AB')}${tile(avg(x.playoff.avg), 'AVG')}${tile(x.playoff.r, 'Runs')}</div>` : ''}
+      <p class="wr-lead">Second-best team in the league. One game from a banner.</p>`,
+    { kicker: `${season} ${S.year} runner-up`, big: '\u{1F948}', title: `${x.team} made the final`, bigLabel: x.champion ? `Fell to ${x.champion}${x.score ? ` ${x.score}` : ''}` : '', rows: x.playoff ? [['Playoffs', `${x.playoff.h}-for-${x.playoff.ab}, ${x.playoff.r} R`]] : [] });
+    cards[cards.length - 1].silver = true;
+  });
 
   // 15. Team
   const teamRows = ['summer', 'fall'].filter((s) => ss[s]?.record && ss[s].team);
@@ -422,7 +438,7 @@ function playerCards(p, league) {
         const po = x.record.pw + x.record.pl ? `, ${x.record.pw}-${x.record.pl} in the playoffs` : '';
         return `<a class="wr-team" href="?${esc(new URLSearchParams({ team: x.team, year: S.year, ...(COL === 'wrapped_test' ? { test: '1' } : {}) }).toString())}" style="--chip:${teamTheme(x.team).color}">
           <span class="wr-team-s">${SEASON[s]}</span><strong>${esc(x.team)}</strong><span class="wr-team-r">${record(x.record)}${po}</span>
-          ${x.champion ? '<span class="wr-tag">\u{1F3C6} Champions</span>' : x.runnerUp ? '<span class="wr-tag">Runner-up</span>' : ''}
+          ${x.champion ? '<span class="wr-tag">\u{1F3C6} Champions</span>' : x.runnerUp ? '<span class="wr-tag">\u{1F948} Runner-up</span>' : ''}
         </a>`;
       }).join('')}</div>
       ${p.teamChanged ? `<p class="wr-lead">From ${esc(ss.summer.team)} to ${esc(ss.fall.team)}. New colors, same game.</p>` : ''}
@@ -484,7 +500,7 @@ function playerCards(p, league) {
     <p class="wr-kicker">${esc(first)}'s ${S.year}</p>
     <h2 class="wr-title">${esc(p.persona?.name || 'Wrapped')}</h2>
     <div class="wr-grid">${sumTiles.map(([v, l]) => tile(esc(String(v)), l)).join('')}</div>
-    ${p.titles?.length ? `<p class="wr-lead">\u{1F3C6} ${p.titles.map((x) => `${SEASON[x.sid.split('-')[1]]} champion`).join(', ')}</p>` : ''}
+    ${p.titles?.length || p.runnerUps?.length ? `<p class="wr-lead">${[...(p.titles || []).map((x) => `\u{1F3C6} ${SEASON[x.sid.split('-')[1]]} champion`), ...(p.runnerUps || []).map((x) => `\u{1F948} ${SEASON[x.sid.split('-')[1]]} runner-up`)].join(' \u00b7 ')}</p>` : ''}
     <p class="wr-note">acessoftballreference.com</p>`,
   { kicker: `${first}'s ${S.year}`, title: p.persona?.name || '', grid: sumTiles.map(([v, l]) => [String(v), l]) });
 
@@ -573,12 +589,27 @@ function teamCards(tm, league) {
   if (finals.length) {
     const champ = finals.some((s) => ss[s].champion);
     add('title', `
-      <p class="wr-kicker">${champ ? 'Champions' : 'Championship run'}</p>
-      ${champ ? `<div class="wr-trophy">${'\u{1F3C6}'.repeat(finals.filter((s) => ss[s].champion).length)}</div>` : ''}
-      ${finals.map((s) => { const f = ss[s].final; return `<h2 class="wr-title">${SEASON[s]} ${S.year}${ss[s].champion ? ' champions' : ' finalist'}</h2>${f ? `<p class="wr-label">${f.won ? 'Beat' : 'Fell to'} ${esc(f.opp)} ${f.us}-${f.them} in the final</p>` : ''}`; }).join('')}
+      <p class="wr-kicker">${champ ? 'Champions' : 'Runner-up'}</p>
+      <div class="wr-trophy">${champ ? '\u{1F3C6}'.repeat(finals.filter((s) => ss[s].champion).length) : '\u{1F948}'}</div>
+      ${finals.map((s) => { const f = ss[s].final; return `<h2 class="wr-title">${SEASON[s]} ${S.year}${ss[s].champion ? ' champions' : ' finalist'}</h2>${f ? `<p class="wr-label">${f.won ? 'Beat' : 'Fell to'} ${esc(f.opp)} ${f.us}-${f.them} in the final</p>` : ''}${ss[s].mvp ? `<p class="wr-note">\u2B50 Playoff MVP: ${esc(ss[s].mvp)}</p>` : ''}`; }).join('')}
       <p class="wr-lead">${champ ? 'Banner season.' : 'One game from glory.'}</p>`,
-    { kicker: champ ? 'Champions' : 'Championship run', big: champ ? '\u{1F3C6}' : '', rows: finals.map((s) => [SEASON[s], ss[s].champion ? 'Champions' : 'Finalist']) });
+    { kicker: champ ? 'Champions' : 'Runner-up', big: champ ? '\u{1F3C6}' : '\u{1F948}', rows: finals.map((s) => [SEASON[s], ss[s].champion ? 'Champions' : 'Finalist']) });
     cards[cards.length - 1].gold = champ;
+    cards[cards.length - 1].silver = !champ;
+
+    // The playoff run, game by game (champions and runners-up)
+    finals.filter((s) => ss[s].playoffRun?.length).forEach((s) => {
+      const run = ss[s].playoffRun;
+      const w = run.filter((g) => g.won).length;
+      add(`run-${s}`, `
+        <p class="wr-kicker">The ${SEASON[s]} ${ss[s].champion ? 'title' : 'playoff'} run</p>
+        <h2 class="wr-title">${w}-${run.length - w} in the playoffs</h2>
+        <ul class="wr-ranks is-plain">${run.map((g) => `<li><span>${esc(g.round || day(g.dateKey))}</span><span>${g.won ? 'W' : 'L'} vs ${esc(g.opp)}</span><strong>${g.us}-${g.them}</strong></li>`).join('')}</ul>
+        <p class="wr-note">${!ss[s].champion ? 'All the way to the last game of the year.' : run.some((g) => !g.won) ? 'Lost one and kept going. That\'s a champion.' : 'Never lost a playoff game.'}</p>`,
+      { kicker: `The ${SEASON[s]} ${ss[s].champion ? 'title' : 'playoff'} run`, title: `${w}-${run.length - w} in the playoffs`, rows: run.map((g) => [`${g.won ? 'W' : 'L'} vs ${g.opp}`, `${g.us}-${g.them}`]) });
+      cards[cards.length - 1].gold = !!ss[s].champion;
+      cards[cards.length - 1].silver = !ss[s].champion;
+    });
   }
 
   // Moments
@@ -666,7 +697,7 @@ function teamCards(tm, league) {
 function render(cards) {
   S.cards = cards;
   const stage = $('wrCards');
-  stage.innerHTML = cards.map((c, i) => `<section class="wr-card${c.gold ? ' is-gold' : ''}" data-i="${i}" data-key="${esc(c.key)}" aria-roledescription="slide" aria-label="${i + 1} of ${cards.length}" hidden><div class="wr-anim">${c.html}</div></section>`).join('');
+  stage.innerHTML = cards.map((c, i) => `<section class="wr-card${c.gold ? ' is-gold' : c.silver ? ' is-silver' : ''}" data-i="${i}" data-key="${esc(c.key)}" aria-roledescription="slide" aria-label="${i + 1} of ${cards.length}" hidden><div class="wr-anim">${c.html}</div></section>`).join('');
   $('wrBars').innerHTML = cards.map((_, i) => `<button type="button" class="wr-seg" data-go="${i}" aria-label="Card ${i + 1}"><span></span></button>`).join('');
   stage.querySelectorAll('a').forEach((a) => a.addEventListener('click', (e) => e.stopPropagation()));
   show(0);
