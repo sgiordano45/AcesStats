@@ -4,14 +4,14 @@
 // the top rookies, career milestones reached, and the eulogies for the teams
 // that went out in the playoffs.
 //
-// URL: recap.html?year=2025. With no year: siteConfig/navigation/pages/recap
-// .year, else this year if it has a season, else the latest year.
+// URL: recap.html?year=2025. With no year: the most recent year with a played
+// season.
 // Data: seasons docs, each season's games, champions, aggregatedPlayerStats,
 // awards (by season), eulogies (by season, eliminationOrder).
 
 import { initPage, pageReady, showPageError } from '../core/app.js';
 import { getSeasons } from '../core/config.js';
-import { db, collection, doc, getDoc, getDocs, query, where, orderBy } from '../core/firebase.js';
+import { db, collection, getDocs, query, where, orderBy } from '../core/firebase.js';
 import { getAllPlayerStatsOptimized } from '../data/player-stats.js';
 import { getSeasonGames } from '../data/games.js';
 import { getSeasonAwards } from '../data/awards.js';
@@ -79,14 +79,11 @@ async function eulogies(sid) {
   } catch { return []; }
 }
 
-async function defaultYear() {
-  try {
-    const snap = await getDoc(doc(db, 'siteConfig', 'navigation', 'pages', 'recap'));
-    const y = Number(snap.exists() ? snap.data().year : 0);
-    if (S.years.includes(y)) return y;
-  } catch { /* fall through */ }
-  const now = new Date().getFullYear();
-  return S.years.includes(now) ? now : S.years[0];
+// The most recent year with a season that has been played (has stats), so a
+// season doc set up ahead of time for next year doesn't open an empty page.
+function defaultYear() {
+  const played = new Set(S.bat.map((r) => Number(parseStatSeasonId(r.seasonId).year)));
+  return S.years.find((y) => played.has(y)) ?? S.years[0];
 }
 
 async function loadSeason(sid) {
@@ -344,7 +341,7 @@ async function main() {
   }, true);
 
   const asked = Number(new URLSearchParams(location.search).get('year'));
-  const year = S.years.includes(asked) ? asked : await defaultYear();
+  const year = S.years.includes(asked) ? asked : defaultYear();
   pageReady();
   await showYear(year);
 }
