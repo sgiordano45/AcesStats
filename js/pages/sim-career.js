@@ -641,10 +641,12 @@ function renderAtBat(message = '') {
   const barW = winW * TIMING.barrel;
   const box = g.teams[g.career.mine].box[c.playerId];
 
+  // The at-bat card sits right under the score so the pitch is always in the same
+  // spot; what happened since your last at-bat goes below it.
+  const plays = recentPlays(g);
   $('crGame').innerHTML = `
-    <section class="aces-card cr-card">
+    <section class="aces-card cr-card cr-scorecard">
       ${scoreBar(g)}
-      ${recentPlays(g)}
     </section>
     <section class="aces-card cr-card cr-ab">
       ${c.mascot && !g.career.noMascot ? '<canvas class="cr-mascot is-dugout" id="crMascot" width="80" height="80" aria-hidden="true"></canvas>' : ''}
@@ -671,11 +673,14 @@ function renderAtBat(message = '') {
         <button type="button" class="aces-btn is-ghost" id="crSimAB">Sim this at-bat</button>
         <button type="button" class="aces-btn is-ghost" id="crLeave">Save and leave</button>
       </div>
-    </section>`;
+    </section>
+    ${plays ? `<section class="aces-card cr-card"><h3 class="cr-h3">Since your last at-bat</h3>${plays}</section>` : ''}`;
 
   C.mascot = c.mascot && $('crMascot') ? mountMascot($('crMascot'), c.mascot) : null;
   $('crSwing').addEventListener('click', onSwingButton);
-  $('crPitch').addEventListener('pointerdown', (e) => { e.preventDefault(); onSwingButton(); });
+  // Tapping the picture only swings at a pitch already in the air; starting a pitch takes the
+  // button, so a swipe to scroll can't throw one by accident.
+  $('crPitch').addEventListener('pointerdown', (e) => { if (C.pitch?.live) { e.preventDefault(); swing(); } });
   $('crSimAB').addEventListener('click', () => { stopPitch(); finishPA(null); });
   $('crLeave').addEventListener('click', async () => { stopPitch(); C.career.ab = null; await save(); renderHub(); });
 }
