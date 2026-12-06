@@ -10,7 +10,8 @@
 //                 'aceys' -> 'events' -> 'preDraft' -> 'faDecision' -> draft
 //
 // Text can use {team} (your team), {accused} (team accused of tanking), {veggie} and
-// {mascot} (the veggie storyline),
+// {mascot} (the veggie storyline), {other} (another team in the league), {mascot}
+// once you have one,
 // {teammate} (a random teammate's name), {expansion} (the new team's name).
 //
 // variants: checked top to bottom, first whose `when` matches is used;
@@ -46,6 +47,10 @@
 //   teamFinish: 'last' | 'notLast'     where your team finished in the standings
 //   rolled: 'name'                     engine rolled this outcome (see event.rolls)
 //   oncePerCareer: true                never repeats
+//   oncePerSeason: true                at most once a season
+//   needsMascot: true                  only once the team has its mascot
+//   lateSeason: true                   only in the last quarter of the regular season
+//   teammatePick: 'leastGames'         {teammate} is the guy who's missed the most games
 //   always: true                       fires every time its step comes up
 //   weight: n                          relative odds (default 1)
 
@@ -236,6 +241,32 @@ export const CAREER_EVENTS = [
     ]
   },
 
+  {
+    id: 'draft-in-laws',
+    phase: 'offseason',
+    step: 'postDraft',   // queued by the page after the draft, when the picks fit
+    title: 'Family Feud',
+    text: '{early} take {player} with pick #{pick}. Small problem: {player} is {inlaw}\'s brother-in-law, and {later} were counting on getting him a few picks later. The group chat goes nuclear.',
+    choices: [
+      { label: 'Grab the popcorn', result: 'Three days of screenshots, two deleted messages, and one very long voice memo. Then everyone moves on. Thanksgiving might be awkward.', effects: { mood: 1 } },
+      { label: 'Remind everyone it\'s rec softball', result: 'Surprisingly, it works. Nobody quits, nobody gets traded, nothing bad happens. Thanksgiving might still be awkward.', effects: { teamMood: 1 } }
+    ]
+  },
+
+  {
+    id: 'aces-dome',
+    phase: 'offseason',
+    step: 'dome',        // queued by the page once the career has played four seasons
+    oncePerCareer: true,
+    title: 'The Aces Dome',
+    text: 'It\'s official: the town approved the funding. The Aces Dome, proudly sponsored by Famous Dave\'s and UPS, opens this winter. That means a brand-new winter season: 10 games, indoors, no rainouts.',
+    special: 'acesDome',
+    choices: [
+      { label: 'Cut the ribbon', result: 'The scissors are huge. The ribbon is barbecue-sauce red. The UPS guy delivers the first ball.', effects: { teamMood: 1, mood: 1 } },
+      { label: 'Ask if the ribs are included', result: 'They are not. You ask again anyway.', effects: { mood: 1 } }
+    ]
+  },
+
   // ---------- OFFSEASON: FA DECISION (every offseason, skipped during a redraft) ----------
 
   {
@@ -364,7 +395,12 @@ export const CAREER_EVENTS = [
     title: '500 Unread',
     text: 'You look at your phone after the game. 500 messages. Something minor happened.',
     choices: [
-      { label: 'Read all 500', result: 'It was about a sunflower seed bag. You lose an evening.', effects: { skipTraining: 1 } },
+      { label: 'Read all 500', outcomes: [
+        { result: 'It was about a sunflower seed bag. You lose an evening.', effects: { skipTraining: 1 } },
+        { result: 'All 500 were from one guy posting unnecessarily graphic messages. You cannot unsee them. You lose an evening.', effects: { skipTraining: 1 } },
+        { result: 'Two guys made a bet on a game that involved neither of them. There were terms. There were witnesses. You lose an evening.', effects: { skipTraining: 1 } },
+        { result: 'All 500 were one guy asking if anyone had the Dick\'s Sporting Goods 20% off coupon. Nobody did. You lose an evening.', effects: { skipTraining: 1 } }
+      ] },
       { label: 'Mark all as read', result: 'Bold. One of those messages moved the game time. You show up in the 2nd inning.', effects: { mood: 1, special: 'missFirstAtBat' } }
     ]
   },
@@ -377,6 +413,86 @@ export const CAREER_EVENTS = [
     choices: [
       { label: 'Apologize on behalf of everyone', result: 'They are back. You are now on their good side.', effects: { mood: 1, special: 'umpFavor' } },
       { label: 'Say they missed some calls anyway', result: 'They show up. They remember your name.', effects: { special: 'umpGrudge' } }
+    ]
+  },
+
+  {
+    id: 'famous-daves',
+    phase: 'between',
+    title: 'Postgame at Famous Dave\'s',
+    text: 'After the game, the whole team rolls into Famous Dave\'s. The ribs are on the table. Do you eat?',
+    choices: [
+      { label: 'Dig in', result: 'Big mistake. Everyone who ate is sick by midnight. The group chat is a war zone. Nobody\'s at full strength for the next game.', effects: { teamMood: -1, temp: [{ stat: 'contact', amount: -5, games: 1 }, { stat: 'power', amount: -5, games: 1 }, { stat: 'speed', amount: -5, games: 1 }] } },
+      { label: 'Just a Diet Coke', result: 'Smart. You spend the next day checking on everyone, and the guys remember who brought the Gatorade.', effects: { teamMood: 1 } }
+    ]
+  },
+
+  {
+    id: 'rainout-kid',
+    phase: 'between',
+    oncePerSeason: true,
+    title: 'Rained Out',
+    text: 'Your next game gets rained out. The makeup lands right on top of your kid\'s practice.',
+    special: 'rainout',
+    choices: [
+      { label: 'Beg your wife to take the kid to practice', outcomes: [
+        { result: 'She says yes. You owe her big, but you\'re at the game and the guys are fired up you made it work.', effects: { teamMood: 1 } },
+        { result: 'She says no. The kid comes to the game, and you spend the whole night watching the playground instead of the pitcher.', effects: { temp: [{ stat: 'timing', amount: -1, games: 1 }, { stat: 'contact', amount: -3, games: 1 }] } }
+      ] },
+      { label: 'Bring the kid to the game', result: 'He has a great time. You do not see a single pitch clearly.', effects: { mood: 1, temp: [{ stat: 'timing', amount: -1, games: 1 }, { stat: 'contact', amount: -3, games: 1 }] } }
+    ]
+  },
+
+  {
+    id: 'wrong-jersey',
+    phase: 'between',
+    oncePerSeason: true,
+    title: 'Wrong Jersey',
+    text: 'You get to the field and realize you\'re wearing a {other} jersey. The whole dugout notices. The other team definitely notices.',
+    choices: [
+      { label: 'Play in it anyway', result: 'You hear about it all game. "Nice of {other} to lend us a guy."', effects: { teamMood: -1 } },
+      { label: 'Turn it inside out', result: 'It somehow looks worse. The photo makes the group chat before the 2nd inning.', effects: { teamMood: -1, mood: -1 } }
+    ]
+  },
+
+  {
+    id: 'mascot-forgotten',
+    phase: 'between',
+    needsMascot: true,
+    oncePerSeason: true,
+    title: 'Where\'s {mascot}?',
+    text: '{teammate} was supposed to bring {mascot} to the next game. {teammate} did not bring {mascot}. {mascot} is at {teammate}\'s house, alone.',
+    special: 'mascotAway',
+    choices: [
+      { label: 'Demand answers in the group chat', result: 'There are no good answers. The dugout feels empty without him.', effects: { teamMood: -5 } },
+      { label: 'Hold a moment of silence', result: 'It helps a little. Not much. The dugout feels empty without him.', effects: { teamMood: -5, mood: 1 } }
+    ]
+  },
+
+  {
+    id: 'ghost-teammate',
+    phase: 'between',
+    lateSeason: true,
+    oncePerSeason: true,
+    teammatePick: 'leastGames',
+    title: 'Look Who\'s Back',
+    text: '{teammate} has barely been seen all season. Tonight, out of nowhere, he\'s pulling into the parking lot.',
+    choices: [
+      { label: 'Go see what he\'s driving', outcomes: [
+        { result: 'The convertible, top down, music up. Say what you want about his attendance, the man knows how to make an entrance. The dugout loves it.', effects: { teamMood: 1 } },
+        { result: 'The pickup. No explanation, no apology, just a pickup truck and a dip of the chin. The dugout is not impressed.', effects: { teamMood: -1 } }
+      ] }
+    ]
+  },
+
+  {
+    id: 'streaman-grill',
+    phase: 'between',
+    title: 'Mr. Streaman Fires Up the Grill',
+    text: 'Before your next game, Mr. Streaman shows up with the grill. The smell hits the parking lot before he does.',
+    choices: [
+      { label: 'Grab a burger', result: 'Perfect. Everyone is in a great mood, and the other team is jealous.', effects: { teamMood: 1, mood: 1 } },
+      { label: 'Thank him and stay locked in', result: 'You save the burger for after. The whole team plays loose.', effects: { teamMood: 1, temp: [{ stat: 'timing', amount: 1, games: 1 }] } }
     ]
   },
 
@@ -500,3 +616,6 @@ export const CAREER_EVENTS = [
 // ejectSelf          - career player is out for the rest of the game; also umpGrudge
 // autoErrorOF        - this fielding play is an automatic error, not charged to you
 // mascot             - the team gets its mascot ({veggie}): he dances in the dugout when you get a hit
+// mascotAway         - the mascot misses the next game
+// rainout            - your next game moves to the end of the schedule
+// acesDome           - the Aces Dome opens: a winter season (10 games, indoors) joins the calendar

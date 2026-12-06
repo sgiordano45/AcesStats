@@ -28,7 +28,7 @@ import {
 } from '../domain/sim-engine.js';
 import { bestNine, showUp, rotationPlan, fieldSlots } from '../domain/sim-teams.js';
 import {
-  CALENDAR, calendarStop, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
+  CALENDAR, calendarStop, calendarOf, DOME_AFTER_SEASONS, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, effectiveRatings, afterGame,
   EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
@@ -62,7 +62,8 @@ const C = {
   saving: Promise.resolve()
 };
 
-const stop = () => calendarStop(C.career.stop);
+const stop = () => calendarStop(C.career.stop, C.career.dome);
+const calLen = () => calendarOf(C.career.dome).length;
 const fmt = () => formatOf(stop().format || 'fall');
 const poolTeamKeys = () => [...new Set(C.pool.players.map((p) => String(p.team).toLowerCase()).filter(Boolean))].sort();
 const teamKeys = () => (C.career ? Object.keys(leagueRosters()).sort() : poolTeamKeys());
@@ -276,6 +277,7 @@ function startSeason() {
   c.record = { w: 0, l: 0, t: 0 };
   c.season = blankLine();
   c.subsUsed = [];   // each player can sub once a season
+  c.seenSeason = []; // once-per-season cards can come back
   resetEndedChains(c);
 }
 
@@ -370,7 +372,7 @@ function renderHub() {
   $('crBatSpot')?.addEventListener('change', (e) => { c.batSpot = Number(e.target.value) || 0; save(); });
   $('crEndSeason')?.addEventListener('click', endSeason);
   $('crNextSeason')?.addEventListener('click', async () => {
-    c.stop = (c.stop + 1) % CALENDAR.length;
+    c.stop = (c.stop + 1) % calLen();
     if (c.stop === 0) c.year += 1;
     c.off = null;
     startSeason();
@@ -402,7 +404,7 @@ async function endSeason() {
     playoffs: pl ? { seed: seedOf(pl, c.team), record: playoffRecord(pl, c.team), champion: pl.champion, won: pl.champion === c.team } : null
   });
   c.lastStandings = pl ? pl.standings.map((r) => r.team) : teamKeys();
-  c.stop = (c.stop + 1) % CALENDAR.length;
+  c.stop = (c.stop + 1) % calLen();
   c.schedule = [];
   c.playoffs = null;
   c.off = { steps: [...(stop().steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
@@ -490,8 +492,11 @@ function beginGame({ opp: oppKey, home: atHome, sched, playoff }, { ids = null, 
   if (c.rival && oppKey === c.rival && mine.roster[c.playerId]) mine.roster[c.playerId].ratings.power = Math.min(80, mine.roster[c.playerId].ratings.power + 5);
   const [away, home] = atHome ? [opp, mine] : [mine, opp];
   const league = fmt().key === 'summer' && C.pool.summerLeague ? C.pool.summerLeague : C.pool.league;
-  const g = newGame({ away, home, league: leagueSummary(league), conditions: randomConditions(), park: fmt().park });
+  const g = newGame({ away, home, league: leagueSummary(league), conditions: stop().indoor ? 'perfect' : randomConditions(), park: fmt().park });
+  const noMascot = !!c.mascotAway;
+  c.mascotAway = false;
   g.career = {
+    noMascot,
     mine: atHome ? 1 : 0, sched, playoff, seen: 0,
     short: ids ? ids.length + (sub ? 1 : 0) : 0,   // how many showed, when it was 8 or fewer
     sub: sub ? sub.name : '',
@@ -573,6 +578,13 @@ function showIngame(g) {
   });
 }
 
+/** The teammate who's shown up the least. */
+function leastSeenTeammate() {
+  const mates = rosterOf(C.career.team).filter((p) => p.id !== C.career.playerId);
+  if (!mates.length) return 'A teammate';
+  return mates.reduce((a, b) => ((a.line?.g ?? 99) <= (b.line?.g ?? 99) ? a : b)).name;
+}
+
 /** A teammate's name (for storylines that start between games). */
 function randomTeammate() {
   const mates = C.pool.players.filter((p) => String(p.team).toLowerCase() === C.career.team && p.id !== C.career.playerId);
@@ -635,7 +647,7 @@ function renderAtBat(message = '') {
       ${recentPlays(g)}
     </section>
     <section class="aces-card cr-card cr-ab">
-      ${c.mascot ? '<canvas class="cr-mascot is-dugout" id="crMascot" width="80" height="80" aria-hidden="true"></canvas>' : ''}
+      ${c.mascot && !g.career.noMascot ? '<canvas class="cr-mascot is-dugout" id="crMascot" width="80" height="80" aria-hidden="true"></canvas>' : ''}
       <div class="cr-row">
         <div><strong>${esc(c.playerName)}</strong> <span class="cr-muted">vs ${esc(pitcher.name)}</span></div>
         <span class="cr-count" aria-live="polite">${c.ab.balls}-${c.ab.strikes}</span>
@@ -841,14 +853,19 @@ function finishGame() {
   c.career = addLine(c.career, box);
   c.points += pts;
   afterGame(c);   // boosts tick down, mood drifts back, training session ready
-  const between = eligibleEvents(CAREER_EVENTS, c, { phase: 'between' });
+  const playedN = c.schedule.filter((x) => x.res).length;
+  const lateSeason = !po && c.schedule.length > 0 && playedN >= c.schedule.length * 0.75 && playedN < c.schedule.length;
+  const between = eligibleEvents(CAREER_EVENTS, c, { phase: 'between', lateSeason });
   const story = between.filter((e) => e.chain);
   let ev = null;
   if (story.length && Math.random() < CHAIN_ODDS) ev = pickEvent(story);
   else if (Math.random() < EVENT_ODDS.between) ev = pickEvent(between.filter((e) => !e.chain));
   if (ev) {
-    const mate = ev.chain ? (c.vars?.[`${ev.chain}Mate`] || randomTeammate()) : undefined;
-    c.pending = { id: ev.id, vars: { team: c.teamName, _t: pickText(ev), ...(mate ? { teammate: mate } : {}) } };
+    const mate = ev.chain ? (c.vars?.[`${ev.chain}Mate`] || randomTeammate())
+      : ev.teammatePick === 'leastGames' ? leastSeenTeammate() : randomTeammate();
+    const others = teamKeys().filter((k) => k !== c.team);
+    const other = others.length ? capWords(others[Math.floor(Math.random() * others.length)]) : 'Silver';
+    c.pending = { id: ev.id, vars: { team: c.teamName, _t: pickText(ev), teammate: mate, other, ...(c.mascot ? { mascot: MASCOTS[c.mascot]?.name } : {}) } };
   }
   c.game = null;
   c.ab = null;
@@ -1110,7 +1127,7 @@ async function startPlayoffs() {
   const standings = leagueStandings({ mine: c.team, myRecord: c.record, strength, games: c.schedule.length });
   const seeds = standings.map((r) => r.team);
   // Fall: the league's 11-team double elimination. Summer: best of 3 every round.
-  const double = fmt().key === 'fall' && seeds.length === 11;
+  const double = stop().key === 'fall' && seeds.length === 11;
   const data = double
     ? generateDouble()
     : generateBracket({ teams: seeds.length, bestOf: Object.fromEntries(ROUND_KEYS.map((k) => [k, fmt().key === 'summer' ? 3 : 1])) });
@@ -1247,6 +1264,8 @@ function prepareStep(step) {
     }
   } else if (step === 'faDecision') {
     if (!o.redraft) q('fa-decision');
+  } else if (step === 'dome') {
+    if (!c.dome && (c.seasons || []).length >= DOME_AFTER_SEASONS && !(c.seen || []).includes('aces-dome')) q('aces-dome');
   }
 }
 
@@ -1262,12 +1281,33 @@ function advanceOffseason() {
     if (!o.prepared) { prepareStep(step); o.prepared = true; continue; }
     if (step === 'draft') {
       if (!o.result) doDraft();
+      if (!o.inlaws) {
+        o.inlaws = true;
+        const card = inLawsCard();
+        if (card && Math.random() < 0.35) { o.queue.push(card); return card; }
+      }
       return null;
     }
     o.i += 1;
     o.prepared = false;
   }
   return null;
+}
+
+/** The brother-in-law pick: an early pick whose in-law plays for a team picking later. */
+function inLawsCard() {
+  const o = C.career.off;
+  const picks = o.result?.picks || [];
+  const early = picks.find((x) => x.no <= 3 && !x.me);
+  if (!early) return null;
+  const firstPick = new Map();
+  picks.forEach((x) => { if (!firstPick.has(x.team)) firstPick.set(x.team, x.no); });
+  const laterTeams = [...firstPick].filter(([t, n]) => t !== early.team && n > early.no).map(([t]) => t);
+  const later = laterTeams.length ? laterTeams[Math.floor(Math.random() * laterTeams.length)] : null;
+  const inlaws = later ? (leagueRosters()[later] || []).filter((p) => p.name !== early.name && p.id !== C.career.playerId) : [];
+  if (!inlaws.length) return null;
+  const inlaw = inlaws[Math.floor(Math.random() * inlaws.length)];
+  return { id: 'draft-in-laws', vars: { early: capWords(early.team), player: early.name, pick: String(early.no), later: capWords(later), inlaw: inlaw.name }, ctx: {} };
 }
 
 function doDraft() {
@@ -1316,7 +1356,7 @@ function doDraft() {
 function offseasonCard(c) {
   const o = c.off;
   const r = o?.result;
-  const nextSeason = calendarStop(c.stop + 1);
+  const nextSeason = calendarStop(c.stop + 1, c.dome);
   if (!r) {
     return `<section class="aces-card cr-card"><p class="cr-kicker">${esc(stop().label)}</p>
       <h2 class="aces-card-title">The offseason</h2>
@@ -1438,6 +1478,19 @@ function runSpecial(name, { game = null, ctx = {}, vars = {} } = {}) {
     case 'ejectBoth':
       if (game) { if (ctx.teammateId) removeFromLineup(game, game.career.mine, ctx.teammateId); ejectMe(); }
       return 'You\'re both done for the day. The rest of the game sims without you, and the umps will remember this for 3 games.';
+    case 'mascotAway':
+      c.mascotAway = true;
+      return `${MASCOTS[c.mascot]?.name || 'The mascot'} misses the next game.`;
+    case 'rainout': {
+      const i = c.schedule.findIndex((x) => !x.res);
+      if (i < 0 || i === c.schedule.length - 1) return '';
+      const [gm] = c.schedule.splice(i, 1);
+      c.schedule.push(gm);
+      return `The ${gm.home ? 'home game vs' : 'game at'} ${capWords(gm.opp)} is now the last game of the season.`;
+    }
+    case 'acesDome':
+      c.dome = true;
+      return 'A 10-game winter season at the Aces Dome is on the calendar, right after this offseason.';
     case 'mascot':
       c.mascot = c.vars?.veggie || 'zucchini';
       return `${MASCOTS[c.mascot].name} is now the team mascot. Watch the dugout when you get a hit.`;
@@ -1741,7 +1794,8 @@ if (!user) {
       c.pregame ??= null; c.subsUsed ??= [];
       c.off ??= null; c.league ??= null; c.lastStandings ??= []; c.mods ??= {}; c.rival ??= ''; c.awards ??= [];
       // Careers that reached the offseason before it existed: start it properly.
-      if (calendarStop(c.stop).kind === 'offseason' && !c.off) c.off = { steps: [...(calendarStop(c.stop).steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
+      c.seenSeason ??= []; c.dome ??= false; c.mascotAway ??= false;
+      if (calendarStop(c.stop, c.dome).kind === 'offseason' && !c.off) c.off = { steps: [...(calendarStop(c.stop, c.dome).steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
       c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
       if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
     }

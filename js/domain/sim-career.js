@@ -19,10 +19,27 @@ export const CALENDAR = Object.freeze([
   { key: 'summer', kind: 'season', format: 'summer', games: 20, label: 'Summer' },
   { key: 'short', kind: 'offseason', label: 'Short offseason', steps: ['aceys', 'events', 'preDraft', 'faDecision', 'draft'] },
   { key: 'fall', kind: 'season', format: 'fall', games: 12, label: 'Fall' },
-  { key: 'long', kind: 'offseason', label: 'Long offseason', steps: ['events', 'preDraft', 'faDecision', 'draft'] }
+  { key: 'long', kind: 'offseason', label: 'Long offseason', steps: ['dome', 'events', 'preDraft', 'faDecision', 'draft'] }
 ]);
 
-export const calendarStop = (i) => CALENDAR[((i % CALENDAR.length) + CALENDAR.length) % CALENDAR.length];
+// Once the Aces Dome opens (after four seasons): a 10-game winter season indoors.
+//   summer -> short offseason -> fall -> offseason -> winter -> long offseason -> summer ...
+// The after-fall offseason keeps index 3, so a career switches calendars right where it is.
+export const CALENDAR_DOME = Object.freeze([
+  CALENDAR[0],
+  CALENDAR[1],
+  CALENDAR[2],
+  { key: 'postfall', kind: 'offseason', label: 'Offseason', steps: ['events', 'preDraft', 'faDecision', 'draft'] },
+  { key: 'winter', kind: 'season', format: 'fall', games: 10, label: 'Winter (Aces Dome)', indoor: true },
+  { key: 'long', kind: 'offseason', label: 'Long offseason', steps: ['events', 'preDraft', 'faDecision', 'draft'] }
+]);
+export const DOME_AFTER_SEASONS = 4;
+
+export const calendarOf = (dome) => (dome ? CALENDAR_DOME : CALENDAR);
+export const calendarStop = (i, dome = false) => {
+  const cal = calendarOf(dome);
+  return cal[((i % cal.length) + cal.length) % cal.length];
+};
 
 // ---------------------------------------------------------------------------
 // The tap-timing at-bat
@@ -252,6 +269,8 @@ function matches(c, when = {}, ctx = {}) {
   if (when.position === 'OF' && !/F$/.test(ctx.slot || '')) return false;
   if (when.rolled && !(ctx.rolled || []).includes(when.rolled)) return false;
   if (when.teamFinish && when.teamFinish !== ctx.teamFinish) return false;
+  if (when.needsMascot && !c.mascot) return false;
+  if (when.lateSeason && !ctx.lateSeason) return false;
   return true;
 }
 
@@ -316,6 +335,7 @@ export function eligibleEvents(events, c, { phase, trigger = null, step = null, 
     && (!trigger || ev.trigger === trigger)
     && (!step || ev.step === step)
     && !(ev.oncePerCareer && (c.seen || []).includes(ev.id))
+    && !(ev.oncePerSeason && (c.seenSeason || []).includes(ev.id))
     && matches(c, ev, ctx)
     && (!ev.texts || textOptions(ev, ctx).length > 0)
     && variantFor(ev, c, ctx));
@@ -359,6 +379,7 @@ export function applyEffects(c, eff = {}, { inGame = false } = {}) {
 /** Mark an event as seen (for oncePerCareer). */
 export function markSeen(c, id) {
   c.seen = [...new Set([...(c.seen || []), id])];
+  c.seenSeason = [...new Set([...(c.seenSeason || []), id])];
 }
 
 // ---------------------------------------------------------------------------
@@ -419,6 +440,9 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     temps: [],
     flags: {},
     seen: [],                // event ids already shown (oncePerCareer)
+    seenSeason: [],          // ...this season (oncePerSeason)
+    dome: false,             // the Aces Dome is open: winter season on the calendar
+    mascotAway: false,       // the mascot misses the next game
     chains: {},              // storylines: { [chain]: { at, game, ended?, done? } }
     vars: {},                // words remembered for event text ({veggie}, {mascot}, ...)
     mascot: '',              // the team mascot ('eggplant' | 'zucchini' | 'carrot') once he arrives
