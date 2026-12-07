@@ -50,6 +50,7 @@ const S = {
   geo: {},             // id -> { lat, lng, q: 'exact'|'street'|'manual'|'none'|'outside', addr }
   team: {},            // id -> team key
   locked: {},          // id -> true
+  skip: {},            // id -> reason; skipped players are left out of everything
   settings: { mode: 'talent', balance: 60, tol: 1, unknown: 0.75, seed: 1 },
   importedAt: null,
   stats: {},           // id -> { rating, statName, seasons } (not saved)
@@ -119,6 +120,7 @@ function normAddr(a) {
 }
 
 const isRes = (id) => S.people[id]?.res === 'Resident';
+const active = (id) => !S.skip[id];
 const located = (id) => ['exact', 'street', 'manual'].includes(S.geo[id]?.q);
 
 // ---------------------------------------------------------------------------
@@ -195,6 +197,7 @@ async function loadPlan() {
   S.geo = d.geo || {};
   S.team = d.team || {};
   S.locked = d.locked || {};
+  S.skip = d.skip || {};
   S.settings = { ...S.settings, ...(d.settings || {}) };
   S.importedAt = d.importedAt || null;
   const when = d.updatedAt?.toDate ? d.updatedAt.toDate() : null;
@@ -212,7 +215,7 @@ async function save() {
   clearTimeout(saveTimer);
   try {
     const payload = JSON.parse(JSON.stringify({
-      people: S.people, geo: S.geo, team: S.team, locked: S.locked, settings: S.settings, importedAt: S.importedAt
+      people: S.people, geo: S.geo, team: S.team, locked: S.locked, skip: S.skip, settings: S.settings, importedAt: S.importedAt
     }));
     await setDoc(doc(db, ...PLAN), { ...payload, updatedAt: serverTimestamp(), updatedBy: S.who });
     setSave(`Saved ${new Date().toLocaleTimeString()}`);
@@ -276,7 +279,7 @@ async function importFile(file) {
     });
     const gone = Object.keys(S.people).filter(id => !next[id]);
     if (gone.length && !(await confirmModal(`${plural(gone.length, 'player')} in the saved plan ${gone.length === 1 ? 'is' : 'are'} not in this file and will be removed: ${gone.slice(0, 12).map(id => S.people[id].name).join(', ')}${gone.length > 12 ? ', ...' : ''}`, { title: 'Import roster', confirmLabel: 'Import' }))) return;
-    gone.forEach(id => { delete S.geo[id]; delete S.team[id]; delete S.locked[id]; });
+    gone.forEach(id => { delete S.geo[id]; delete S.team[id]; delete S.locked[id]; delete S.skip[id]; });
     S.people = next;
     S.importedAt = new Date().toISOString();
     try { await loadRatings(); } catch (err) { console.warn('[districts] ratings', err); }
@@ -284,7 +287,7 @@ async function importFile(file) {
     renderAll();
     showToast(`Imported ${plural(incoming.length, 'player')}: ${added} new, ${kept} already here${moved ? `, ${moved} with a new address` : ''}`, 'success');
     if (noRes) note(`${plural(noRes, 'row')} had no Residency value and ${noRes === 1 ? 'was' : 'were'} treated as residents.`, 'warning');
-    const need = Object.keys(S.people).filter(id => isRes(id) && S.people[id].addr && !S.geo[id]).length;
+    const need = Object.keys(S.people).filter(id => isRes(id) && active(id) && S.people[id].addr && !S.geo[id]).length;
     if (need && (await confirmModal(`Look up map locations for ${plural(need, 'resident')} now? It takes about a second each.`, { confirmLabel: 'Find locations' }))) geocodeAll();
   } catch (err) {
     console.error('[districts] import', err);
@@ -358,7 +361,7 @@ async function geocodeIds(ids) {
 }
 
 function geocodeAll() {
-  const ids = Object.keys(S.people).filter(id => isRes(id) && S.people[id].addr && (!S.geo[id] || (S.geo[id].q !== 'manual' && normAddr(S.geo[id].addr) !== normAddr(S.people[id].addr))));
+  const ids = Object.keys(S.people).filter(id => isRes(id) && active(id) && S.people[id].addr && (!S.geo[id] || (S.geo[id].q !== 'manual' && normAddr(S.geo[id].addr) !== normAddr(S.people[id].addr))));
   // one lookup per address
   const seen = new Set();
   return geocodeIds(ids.filter(id => { const a = normAddr(S.people[id].addr); if (seen.has(a)) return false; seen.add(a); return true; }));
@@ -372,7 +375,7 @@ function geocodeAll() {
 function households() {
   const map = new Map();
   Object.keys(S.people).forEach(id => {
-    if (!isRes(id) || !located(id)) return;
+    if (!isRes(id) || !located(id) || !active(id)) return;
     const g = S.geo[id];
     const key = g.q === 'manual' ? `pin:${g.lat.toFixed(5)},${g.lng.toFixed(5)}` : (normAddr(S.people[id].addr) || `${g.lat.toFixed(5)},${g.lng.toFixed(5)}`);
     if (!map.has(key)) map.set(key, { key, ids: [], lat: g.lat, lng: g.lng });
@@ -386,7 +389,7 @@ function householdOf(id) {
   if (!isRes(id)) return [id];
   const a = normAddr(S.people[id].addr);
   if (!a) return [id];
-  return Object.keys(S.people).filter(o => isRes(o) && normAddr(S.people[o].addr) === a);
+  return Object.keys(S.people).filter(o => isRes(o) && (o === id || active(o)) && normAddr(S.people[o].addr) === a);
 }
 
 function draw({ reroll = false } = {}) {
@@ -462,6 +465,25 @@ function setLock(id, on) {
   householdOf(id).forEach(o => { if (on) S.locked[o] = true; else delete S.locked[o]; });
   renderAll();
   queueSave();
+}
+
+async function skipPlayer(id) {
+  const p = S.people[id];
+  const why = await promptModal(`Leave ${p.name} out of the districts? He comes off the map, the team counts and any team he was on. Reason (optional):`, { title: 'Skip player', placeholder: 'Moved out of town, not eligible, not playing...', okLabel: 'Skip' });
+  if (why === null || why === undefined) return;
+  S.skip[id] = why.trim() || 'Skipped';
+  delete S.team[id];
+  delete S.locked[id];
+  renderAll();
+  queueSave();
+  showToast(`${p.name} skipped. Find him under the Skipped filter to restore.`, 'success');
+}
+
+function unskipPlayer(id) {
+  delete S.skip[id];
+  renderAll();
+  queueSave();
+  showToast(`${S.people[id].name} is back in. Assign a team or redraw.`, 'success');
 }
 
 async function editRating(id) {
@@ -609,7 +631,8 @@ function teamSelect(id, where) {
 }
 
 function counts() {
-  const ids = Object.keys(S.people);
+  const all = Object.keys(S.people);
+  const ids = all.filter(active);
   const res = ids.filter(isRes), non = ids.filter(id => !isRes(id));
   return {
     total: ids.length,
@@ -620,13 +643,14 @@ function counts() {
     nonOpen: non.filter(id => !TEAMS.includes(S.team[id])).length,
     resOpen: res.filter(id => !TEAMS.includes(S.team[id])).length,
     review: ids.filter(id => S.people[id].review).length,
-    locked: ids.filter(id => S.locked[id]).length
+    locked: ids.filter(id => S.locked[id]).length,
+    skipped: all.length - ids.length
   };
 }
 
 function renderTiles() {
   const c = counts();
-  const has = c.total > 0;
+  const has = Object.keys(S.people).length > 0;
   $('dstTiles').hidden = !has;
   $('dstGeocode').hidden = !has;
   $('dstExport').hidden = !has;
@@ -635,7 +659,8 @@ function renderTiles() {
   if (!has) return;
   const tile = (v, l, warn) => `<div class="aces-stat${warn ? ' dst-warn' : ''}"><span class="aces-stat-value">${v}</span><span class="aces-stat-label">${esc(l)}</span></div>`;
   $('dstTiles').innerHTML = tile(c.total, 'Players') + tile(c.res, 'Residents') + tile(c.located, 'On the map')
-    + tile(c.needLoc, 'Need a location', c.needLoc) + tile(c.non, 'Non-residents') + tile(c.nonOpen, 'Non-res to place', c.nonOpen);
+    + tile(c.needLoc, 'Need a location', c.needLoc) + tile(c.non, 'Non-residents') + tile(c.nonOpen, 'Non-res to place', c.nonOpen)
+    + (c.skipped ? tile(c.skipped, 'Skipped') : '');
   const when = S.importedAt ? new Date(S.importedAt).toLocaleDateString() : '';
   $('dstImportMeta').innerHTML = `${when ? `Roster imported ${esc(when)}. ` : ''}Drop the combined roster again to update it; placements, locks and ratings are kept.`;
 }
@@ -657,7 +682,7 @@ function teamTotals() {
   const t = Object.fromEntries(TEAMS.map(k => [k, { res: 0, non: 0, talent: 0 }]));
   Object.keys(S.people).forEach(id => {
     const k = S.team[id];
-    if (!t[k]) return;
+    if (!t[k] || !active(id)) return;
     t[k][isRes(id) ? 'res' : 'non']++;
     t[k].talent += rating(id).v;
   });
@@ -689,6 +714,8 @@ function filtered() {
   return Object.keys(S.people).filter(id => {
     const p = S.people[id];
     if (q && !`${p.name} ${p.addr} ${p.fallTeam}`.toLowerCase().includes(q)) return false;
+    if (S.filter === 'skipped') return !active(id);
+    if (!active(id)) return false;
     switch (S.filter) {
       case 'res': return isRes(id);
       case 'non': return !isRes(id);
@@ -707,13 +734,13 @@ function filtered() {
 function renderFilters() {
   const c = counts();
   const f = [['all', 'All', c.total], ['res', 'Residents', c.res], ['non', 'Non-residents', c.non], ['loc', 'Needs location', c.needLoc],
-    ['open', 'Unassigned', c.resOpen + c.nonOpen], ['review', 'Needs review', c.review], ['locked', 'Locked', c.locked]];
+    ['open', 'Unassigned', c.resOpen + c.nonOpen], ['review', 'Needs review', c.review], ['locked', 'Locked', c.locked], ['skipped', 'Skipped', c.skipped]];
   $('dstFilters').innerHTML = f.map(([id, l, n]) => `<button class="aces-segment" type="button" data-filter="${id}" aria-pressed="${S.filter === id}">${esc(l)} ${n}</button>`).join('');
 }
 
 function renderRows() {
   const ids = filtered();
-  if (!ids.length) { $('dstRows').innerHTML = '<tr><td colspan="8" class="aces-empty">Nobody matches.</td></tr>'; return; }
+  if (!ids.length) { $('dstRows').innerHTML = '<tr><td colspan="9" class="aces-empty">Nobody matches.</td></tr>'; return; }
   $('dstRows').innerHTML = ids.map(id => {
     const p = S.people[id];
     const res = isRes(id);
@@ -722,6 +749,15 @@ function renderRows() {
     const [locText, locCls] = res ? (g ? LOC_LABEL[g.q] || ['-', ''] : p.addr ? ['Not looked up', 'is-outline'] : ['No address', 'is-loss']) : ['-', ''];
     const loc = res ? `<span class="aces-badge ${locCls}"${g?.matched ? ` title="${esc(g.matched)}"` : ''}>${esc(locText)}</span>
         <span class="dst-row-acts">${p.addr && (!g || g.q === 'none' || g.q === 'outside') ? `<button class="dst-link" type="button" data-find="${esc(id)}">Find</button>` : ''}<button class="dst-link" type="button" data-pin="${esc(id)}">Place on map</button></span>` : '<span class="sse-dim">-</span>';
+    if (!active(id)) {
+      return `<tr class="dst-skipped">
+        <td><strong>${esc(p.name)}</strong>${p.summer ? `<div class="sse-dim dst-small">Summer: ${esc(p.summer)}</div>` : ''}</td>
+        <td>${res ? 'Resident' : '<span class="aces-badge is-outline">Non-res</span>'}</td>
+        <td>${p.addr ? esc(p.addr) : '<span class="sse-dim">-</span>'}</td>
+        <td colspan="5"><span class="aces-badge is-outline">Skipped</span> ${esc(S.skip[id])}</td>
+        <td><button class="dst-link" type="button" data-unskip="${esc(id)}">Restore</button></td>
+      </tr>`;
+    }
     const rtitle = r.src === 'stats' ? `2026 bWAR (${S.stats[id].statName}, ${S.stats[id].seasons.join(' + ')})` : r.src === 'override' ? 'Set by hand' : 'No 2026 stats: the no-stats value';
     return `<tr class="${p.review ? 'dst-review' : ''}${S.pinFor === id ? ' is-pinning' : ''}">
       <td><strong>${esc(p.name)}</strong>${p.review ? ` <span class="aces-badge is-alert" title="${esc(p.review)}">Review</span>` : ''}${p.summer ? `<div class="sse-dim dst-small">Summer: ${esc(p.summer)}</div>` : ''}${p.review ? `<div class="dst-small dst-review-text">${esc(p.review)}</div>` : ''}</td>
@@ -732,6 +768,7 @@ function renderRows() {
       <td>${p.fallTeam ? `${teamDot(p.fallTeam)}${esc(p.fallTeam)}` : '<span class="sse-dim">-</span>'}</td>
       <td>${teamSelect(id, 'row')}</td>
       <td>${res ? `<input type="checkbox" class="dst-lock" data-lock="${esc(id)}"${S.locked[id] ? ' checked' : ''} aria-label="Lock ${esc(p.name)}">` : '<span class="sse-dim" title="Non-residents are always placed by hand">-</span>'}</td>
+      <td><button class="dst-link" type="button" data-skip="${esc(id)}" title="Leave out of the districts (moved away, not eligible)">Skip</button></td>
     </tr>`;
   }).join('');
 }
@@ -755,10 +792,10 @@ function renderAll() {
 
 function exportCsv() {
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-  const lines = [['Name', 'Residency', 'Address', 'Team', 'Locked', 'Rating', 'Rating source', 'Fall 2026 Team', 'Location'].map(q).join(',')];
+  const lines = [['Name', 'Residency', 'Address', 'Team', 'Locked', 'Rating', 'Rating source', 'Fall 2026 Team', 'Location', 'Skipped'].map(q).join(',')];
   Object.keys(S.people).sort((a, b) => (S.team[a] || 'zz').localeCompare(S.team[b] || 'zz') || S.people[a].name.localeCompare(S.people[b].name)).forEach(id => {
     const p = S.people[id], r = rating(id);
-    lines.push([p.name, p.res, p.addr, teamName(S.team[id]), S.locked[id] ? 'Yes' : '', f2(r.v), r.src, p.fallTeam, isRes(id) ? (S.geo[id]?.q || '') : ''].map(q).join(','));
+    lines.push([p.name, p.res, p.addr, teamName(S.team[id]), S.locked[id] ? 'Yes' : '', f2(r.v), r.src, p.fallTeam, isRes(id) ? (S.geo[id]?.q || '') : '', S.skip[id] || ''].map(q).join(','));
   });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
@@ -824,7 +861,9 @@ function bind() {
   $('dstRows').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.rating) editRating(b.dataset.rating);
+    if (b.dataset.skip) skipPlayer(b.dataset.skip);
+    else if (b.dataset.unskip) unskipPlayer(b.dataset.unskip);
+    else if (b.dataset.rating) editRating(b.dataset.rating);
     else if (b.dataset.addr) editAddress(b.dataset.addr);
     else if (b.dataset.find) geocodeIds([b.dataset.find]);
     else if (b.dataset.pin) {
