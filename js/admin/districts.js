@@ -23,7 +23,7 @@ import { db, collection, getDocs, doc, getDoc, setDoc, serverTimestamp } from '.
 import { escapeHtml as esc, formatTeamName } from '../ui/format.js';
 import { teamDot } from '../ui/game-shared.js';
 import { showToast } from '../ui/toast.js';
-import { confirmModal, promptModal } from '../ui/modal.js';
+import { confirmModal, promptModal, openModal } from '../ui/modal.js';
 import { mountAdminShell } from './shell.js';
 import { drawDistricts, project, hull, matchLabels } from './districts-algo.js';
 
@@ -292,6 +292,8 @@ async function importFile(file) {
       };
       if (S.geo[id] && S.geo[id].q !== 'manual' && normAddr(S.geo[id].addr) !== normAddr(next[id].addr)) { delete S.geo[id]; moved++; }
     });
+    // Players added on this page stay unless the file now has them (then the file's row wins)
+    Object.entries(S.people).forEach(([id, p]) => { if (p.manual && !next[id] && !used.has(id)) next[id] = p; });
     const gone = Object.keys(S.people).filter(id => !next[id]);
     if (gone.length && !(await confirmModal(`${plural(gone.length, 'player')} in the saved plan ${gone.length === 1 ? 'is' : 'are'} not in this file and will be removed: ${gone.slice(0, 12).map(id => S.people[id].name).join(', ')}${gone.length > 12 ? ', ...' : ''}`, { title: 'Import roster', confirmLabel: 'Import' }))) return;
     gone.forEach(id => { delete S.geo[id]; delete S.team[id]; delete S.locked[id]; delete S.skip[id]; });
@@ -478,6 +480,68 @@ function setTeam(id, team, { household = true } = {}) {
 
 function setLock(id, on) {
   householdOf(id).forEach(o => { if (on) S.locked[o] = true; else delete S.locked[o]; });
+  renderAll();
+  queueSave();
+}
+
+async function addPlayer() {
+  const form = document.createElement('form');
+  form.className = 'dst-add-form';
+  form.innerHTML = `
+    <label class="aces-label" for="dstNewName">Name</label>
+    <input class="aces-input" id="dstNewName" type="text" autocomplete="off" required>
+    <label class="aces-label" for="dstNewLives">Lives</label>
+    <span class="aces-select-wrap"><select class="aces-select" id="dstNewLives">
+      <option value="res">Mountainside resident</option>
+      <option value="non">Out of town</option>
+      <option value="dpw">Resident, DPW (placed by hand)</option>
+    </select></span>
+    <label class="aces-label" for="dstNewAddr">Street address <span class="sse-dim">(residents; Mountainside is added for you)</span></label>
+    <input class="aces-input" id="dstNewAddr" type="text" placeholder="123 Main St" autocomplete="off">
+    <label class="aces-label" for="dstNewTeam">Team <span class="sse-dim">(optional; residents are locked to it)</span></label>
+    <span class="aces-select-wrap"><select class="aces-select" id="dstNewTeam">
+      <option value="">Unassigned</option>
+      ${TEAMS.map(k => `<option value="${k}">${esc(teamName(k))}</option>`).join('')}
+    </select></span>
+    <p class="dst-add-err" id="dstNewErr" role="alert"></p>`;
+  form.addEventListener('submit', (e) => e.preventDefault());
+  const val = (sel) => form.querySelector(sel).value.trim();
+  const ok = await openModal({
+    title: 'Add a player',
+    body: form,
+    actions: [{ label: 'Cancel', value: false }, { label: 'Add player', value: true, variant: 'primary' }],
+    beforeClose: (v) => {
+      if (!v) return true;
+      const name = val('#dstNewName');
+      const err = form.querySelector('#dstNewErr');
+      if (!name) { err.textContent = 'Enter a name.'; return false; }
+      const key = nameParts(name)?.full;
+      const dupe = Object.values(S.people).find(p => nameParts(p.name)?.full === key);
+      if (dupe) { err.textContent = `${dupe.name} is already on the list${S.skip[Object.keys(S.people).find(i => S.people[i] === dupe)] ? ' (skipped; restore him from the Skipped filter)' : ''}.`; return false; }
+      return true;
+    }
+  });
+  if (!ok) return;
+  const name = val('#dstNewName'), lives = val('#dstNewLives'), addr = val('#dstNewAddr'), team = val('#dstNewTeam');
+  let id = slug(name), n = 2;
+  while (S.people[id]) id = `${slug(name)}_${n++}`;
+  S.people[id] = {
+    name, res: lives === 'non' ? 'Non-Resident' : 'Resident', addr, fallTeam: '', summer: 'Added by hand', review: '', manual: true,
+    ...(addr ? { addrManual: true } : {}),
+    ...(lives === 'dpw' ? { dpw: true } : {})
+  };
+  if (team) { S.team[id] = team; if (isRes(id)) S.locked[id] = true; }
+  try { await loadRatings(); } catch (err) { console.warn('[districts] ratings', err); }
+  renderAll();
+  queueSave();
+  showToast(`Added ${name}`, 'success');
+  if (isRes(id) && addr) geocodeIds([id]);
+}
+
+async function removePlayer(id) {
+  const p = S.people[id];
+  if (!(await confirmModal(`Remove ${p.name}? He was added by hand, so this deletes him from the plan.`, { danger: true, confirmLabel: 'Remove' }))) return;
+  delete S.people[id]; delete S.geo[id]; delete S.team[id]; delete S.locked[id]; delete S.skip[id];
   renderAll();
   queueSave();
 }
@@ -816,7 +880,7 @@ function renderRows() {
     const rtitle = r.src === 'stats' ? `2026 bWAR (${S.stats[id].statName}, ${S.stats[id].seasons.join(' + ')})` : r.src === 'override' ? 'Set by hand' : 'No 2026 stats: the no-stats value';
     const rv = reviewOf(id).join(' | ');
     return `<tr class="${rv ? 'dst-review' : ''}${S.pinFor === id ? ' is-pinning' : ''}">
-      <td><strong>${esc(p.name)}</strong>${rv ? ` <span class="aces-badge is-alert" title="${esc(rv)}">Review</span>` : ''}${p.summer ? `<div class="sse-dim dst-small">Summer: ${esc(p.summer)}</div>` : ''}${rv ? `<div class="dst-small dst-review-text">${esc(rv)} <button class="dst-link" type="button" data-reviewed="${esc(id)}">Mark reviewed</button></div>` : ''}</td>
+      <td><strong>${esc(p.name)}</strong>${rv ? ` <span class="aces-badge is-alert" title="${esc(rv)}">Review</span>` : ''}${p.manual ? ' <span class="aces-badge is-outline">Added here</span>' : p.summer ? `<div class="sse-dim dst-small">Summer: ${esc(p.summer)}</div>` : ''}${rv ? `<div class="dst-small dst-review-text">${esc(rv)} <button class="dst-link" type="button" data-reviewed="${esc(id)}">Mark reviewed</button></div>` : ''}</td>
       <td>${lives(id)}</td>
       <td>${p.addr ? esc(p.addr) : '<span class="sse-dim">-</span>'}${res || isDpw(id) ? ` <button class="dst-link" type="button" data-addr="${esc(id)}">Edit</button>` : ''}</td>
       <td>${loc}</td>
@@ -824,7 +888,7 @@ function renderRows() {
       <td>${p.fallTeam ? `${teamDot(p.fallTeam)}${esc(p.fallTeam)}` : '<span class="sse-dim">-</span>'}</td>
       <td>${teamSelect(id, 'row')}</td>
       <td>${res ? `<input type="checkbox" class="dst-lock" data-lock="${esc(id)}"${S.locked[id] ? ' checked' : ''} aria-label="Lock ${esc(p.name)}">` : '<span class="sse-dim" title="Non-residents and DPW are always placed by hand">-</span>'}</td>
-      <td><button class="dst-link" type="button" data-skip="${esc(id)}" title="Leave out of the districts (moved away, not eligible)">Skip</button></td>
+      <td><button class="dst-link" type="button" data-skip="${esc(id)}" title="Leave out of the districts (moved away, not eligible)">Skip</button>${p.manual ? ` <button class="dst-link" type="button" data-remove="${esc(id)}" title="Delete this hand-added player">Remove</button>` : ''}</td>
     </tr>`;
   }).join('');
 }
@@ -902,6 +966,7 @@ function bind() {
     S.filter = b.dataset.filter; renderFilters(); renderRows();
   });
   $('dstSearch').addEventListener('input', (e) => { S.q = e.target.value; renderRows(); });
+  $('dstAddPlayer').addEventListener('click', addPlayer);
 
   // Team dropdowns and lock boxes, in the table and in map popups
   document.addEventListener('change', (e) => {
@@ -917,7 +982,8 @@ function bind() {
   $('dstRows').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.dpw) toggleDpw(b.dataset.dpw);
+    if (b.dataset.remove) removePlayer(b.dataset.remove);
+    else if (b.dataset.dpw) toggleDpw(b.dataset.dpw);
     else if (b.dataset.reviewed) markReviewed(b.dataset.reviewed);
     else if (b.dataset.skip) skipPlayer(b.dataset.skip);
     else if (b.dataset.unskip) unskipPlayer(b.dataset.unskip);
