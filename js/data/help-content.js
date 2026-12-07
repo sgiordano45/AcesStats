@@ -7,6 +7,8 @@
 // Section: { id, title, icon, audience, intro, topics: [{ id, title, keywords, body }] }
 //   audience: null (everyone) or a role / list of roles for hasRole(); admins see all.
 //   body: HTML (p, ul, ol, li, strong, a). No emoji: they break in this codebase.
+//   unlock: optional, on a topic: 'dome' | 'mascot'. Shown only once the signed-in
+//     person's Career Mode save has unlocked it (no spoilers); see js/pages/help.js.
 
 export const HELP_SECTIONS = [
  {
@@ -247,8 +249,8 @@ export const HELP_SECTIONS = [
    {
     "id": "career-year",
     "title": "How a year works",
-    "keywords": "calendar season summer fall winter offseason dome games schedule year",
-    "body": "<p>Every career year runs on the league's calendar:</p><ol><li><strong>Summer:</strong> 20 games, summer rules (10 in the field, four outfielders).</li><li><strong>Short offseason:</strong> the Aceys, offseason events and the draft.</li><li><strong>Fall:</strong> 12 games at Senior Field.</li><li><strong>Long offseason:</strong> offseason events and the draft.</li></ol><p>Each season ends with playoffs. After your fourth season, the Aces Dome may open, adding a 10-game <strong>winter</strong> season (indoors, so always perfect conditions) between fall and summer.</p>"
+    "keywords": "calendar season summer fall offseason games schedule year",
+    "body": "<p>Every career year runs on the league's calendar:</p><ol><li><strong>Summer:</strong> 20 games, summer rules (10 in the field, four outfielders).</li><li><strong>Short offseason:</strong> the Aceys, offseason events and the draft.</li><li><strong>Fall:</strong> 12 games at Senior Field.</li><li><strong>Long offseason:</strong> offseason events and the draft.</li></ol><p>Each season ends with playoffs.</p>"
    },
    {
     "id": "career-hitting",
@@ -259,7 +261,7 @@ export const HELP_SECTIONS = [
    {
     "id": "career-games",
     "title": "The rest of the game",
-    "keywords": "simmed game plays since last at-bat misplay error hit ejected mascot result points",
+    "keywords": "simmed game plays since last at-bat misplay error hit ejected result points",
     "body": "<p>Everything except your at-bats is simmed with the same engine as Backyard Aces Softball. Under your at-bat card you'll see what happened since your last trip to the plate.</p><ul><li>The league doesn't score errors: a misplayed ball counts as a hit (a double if he reaches second).</li><li>If you get ejected, the rest of the game sims without you.</li><li>After the game you see the final score, your line and the points you earned.</li></ul>"
    },
    {
@@ -283,8 +285,8 @@ export const HELP_SECTIONS = [
    {
     "id": "career-events",
     "title": "Event cards",
-    "keywords": "events cards group chat choices storyline mascot vegetable in-game between games random",
-    "body": "<p>Between games there's about a 1-in-3 chance of an event card: something that really happened in Aces history (allegedly). Pick a choice and it plays out, sometimes with a random twist. You answer the card before your next game.</p><p>Some cards come up during a game, at most one per game: before one of your at-bats, after a teammate's at-bat, after you strike out, or when a ball is hit to you.</p><p>A few cards are <strong>storylines</strong> that play out over a season, one step every few games. Only the right choice keeps the story going, and nobody tells you which choice that is. Finish the team vegetable storyline and you earn a dugout mascot who dances when you get a hit.</p>"
+    "keywords": "events cards group chat choices storyline in-game between games random",
+    "body": "<p>Between games there's about a 1-in-3 chance of an event card: something that really happened in Aces history (allegedly). Pick a choice and it plays out, sometimes with a random twist. You answer the card before your next game.</p><p>Some cards come up during a game, at most one per game: before one of your at-bats, after a teammate's at-bat, after you strike out, or when a ball is hit to you.</p><p>A few cards are <strong>storylines</strong> that play out over a season, one step every few games. Only the right choice keeps the story going, and nobody tells you which choice that is.</p>"
    },
    {
     "id": "career-short-handed",
@@ -301,14 +303,28 @@ export const HELP_SECTIONS = [
    {
     "id": "career-playoffs",
     "title": "Playoffs",
-    "keywords": "playoffs seeds standings bracket double elimination best of 3 winter title champion",
-    "body": "<p>After the last regular-season game, tap <strong>Start the playoffs</strong>. Your team's real record goes into the final standings; the other teams' seasons are simmed from team strength. All teams make it, seeded by record.</p><ul><li><strong>Fall:</strong> the league's double elimination, one game at a time. The better seed is home, except in the losers' bracket, where the team that dropped from the later winners' round is home.</li><li><strong>Summer:</strong> a bracket where every round is a best-of-3 series.</li><li><strong>Winter:</strong> single games.</li></ul><p>You play your team's games; everything else is simmed. A tie after extra innings is replayed. Playoff stats count in your season and career lines. Win it all for a title and 5 points.</p>"
+    "keywords": "playoffs seeds standings bracket double elimination best of 3 title champion",
+    "body": "<p>After the last regular-season game, tap <strong>Start the playoffs</strong>. Your team's real record goes into the final standings; the other teams' seasons are simmed from team strength. All teams make it, seeded by record.</p><ul><li><strong>Fall:</strong> the league's double elimination, one game at a time. The better seed is home, except in the losers' bracket, where the team that dropped from the later winners' round is home.</li><li><strong>Summer:</strong> a bracket where every round is a best-of-3 series.</li></ul><p>You play your team's games; everything else is simmed. A tie after extra innings is replayed. Playoff stats count in your season and career lines. Win it all for a title and 5 points.</p>"
    },
    {
     "id": "career-offseason",
     "title": "The offseason and the draft",
     "keywords": "offseason aceys awards redraft draft fa free agent rookies new players expansion sofa kings super team tanking pick",
     "body": "<p><strong>The Aceys</strong> come after summer. Your summer line can win the Aces MVP (+5 points), the Batting Title (+4), Slugger of the Year (+4) or RBI King (+3). Otherwise you get a joke award. Sometimes the board grabs the mic and announces a full league redraft instead.</p><p>Then come a few offseason cards (expansion teams, the Sofa Kings, a super team and more), maybe some tanking accusations, and then the draft after every season:</p><ul><li>5 to 10 players don't come back, and the same number of new players join.</li><li>1 or 2 veterans enter the FA draft. You can enter too: stay with your team or put your name in the pool, and whoever picks you is your new team.</li><li>Teams with open spots pick, worst record first.</li><li>In a full redraft, everyone goes back in the pool.</li></ul><p>After your first draft, your career keeps its own league rosters, so every change carries forward. The real site's rosters are never touched.</p>"
+   },
+   {
+    "id": "career-dome",
+    "title": "The Aces Dome",
+    "unlock": "dome",
+    "keywords": "aces dome winter season indoor famous daves ups playoffs single games",
+    "body": "<p>The Aces Dome, sponsored by Famous Dave's and UPS, adds a <strong>winter season</strong> to your career's calendar, between fall and summer:</p><ul><li>10 games, indoors, so conditions are always perfect and there are no rainouts.</li><li>Winter playoffs are single games, not series.</li><li>An offseason with a draft comes after it, like every other season.</li></ul>"
+   },
+   {
+    "id": "career-mascot",
+    "title": "Your team mascot",
+    "unlock": "mascot",
+    "keywords": "mascot dugout dance eggy zuke charlie hit",
+    "body": "<p>Your team's mascot lives on your career page and in the corner of your at-bat card. He dances whenever you get a hit, and longer for a homer. Keep him close: the dugout isn't the same without him.</p>"
    },
    {
     "id": "career-saving",

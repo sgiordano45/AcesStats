@@ -4,10 +4,14 @@
 // (admins see everything). Each topic is a <details> with its own id, so
 // help.html#run-the-live-draft opens straight to it. The old guide pages
 // forward to their section (help.html#captains and so on).
+// Career Mode topics with `unlock` ('dome', 'mascot') stay hidden until the
+// signed-in person's career (simCareers/{uid}) has unlocked them, so the help
+// page doesn't spoil them. Search only sees what's shown.
 
 import { initPage, pageReady } from '../core/app.js';
 import { hasRole } from '../core/auth.js';
 import { HELP_SECTIONS } from '../data/help-content.js';
+import { loadCareer } from '../data/sim-career.js';
 import { escapeHtml as esc } from '../ui/format.js';
 import { icon } from '../ui/icons.js';
 
@@ -68,7 +72,19 @@ function openHash() {
 async function main() {
   const ctx = await initPage({ title: 'Help' });
   const profile = ctx?.profile;
-  sections = HELP_SECTIONS.filter(s => !s.audience || hasRole(profile, s.audience));
+  // What this person's Career Mode save has unlocked (nothing when signed out or no career).
+  const unlocked = {};
+  if (ctx?.user && HELP_SECTIONS.some(s => s.topics.some(t => t.unlock))) {
+    try {
+      const career = await loadCareer(ctx.user.uid);
+      unlocked.dome = !!career?.dome;
+      unlocked.mascot = !!career?.mascot;
+    } catch { /* no career, or offline: keep them hidden */ }
+  }
+  sections = HELP_SECTIONS
+    .filter(s => !s.audience || hasRole(profile, s.audience))
+    .map(s => ({ ...s, topics: s.topics.filter(t => !t.unlock || unlocked[t.unlock]) }))
+    .filter(s => s.topics.length);
   render();
   let t = null;
   $('helpSearch').addEventListener('input', (e) => { clearTimeout(t); t = setTimeout(() => filter(e.target.value), 120); });
