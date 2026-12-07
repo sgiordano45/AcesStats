@@ -228,6 +228,9 @@ export const ME_MENU = [
       { id: 'favorites', href: 'me.html#favorites', label: 'Favorites', icon: 'star', signedIn: true,
         also: ['favorites.html'] },
       { id: 'notifications', href: 'me.html#notifications', label: 'Notifications', icon: 'bell', signedIn: true },
+      // Players ask the board to enter the FA draft. Hide it outside the FA window
+      // with siteConfig/navigation/pages (id 'fa-draft').
+      { id: 'fa-draft', href: 'fa-draft.html', label: 'Enter FA draft', icon: 'shuffle', signedIn: true },
       { id: 'photo-upload', href: 'media.html#upload', label: 'Upload photos', icon: 'upload', signedIn: true,
         role: ['team-staff', 'league-staff', 'photographer'] },
     ],

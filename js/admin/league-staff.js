@@ -9,6 +9,7 @@
 //   Notifications  push notifications, test, unsend, cleanup (ls-notify.js)
 //   Email          BCC email through Resend (ls-email.js)
 //   Signup import  signup list -> Offseason rosters board (ls-signups.js)
+//   FA requests    players asking to enter the FA draft (ls-fa.js)
 //   Stats export   a season's stats as Excel (ls-export.js)
 //
 // Each tab's module loads the first time the tab opens. ?tab= opens one;
@@ -24,13 +25,14 @@ import { mountAdminShell } from './shell.js';
 import { mountEditor, editorSeason } from './schedule-editor.js';
 
 const $ = (id) => document.getElementById(id);
-const TABS = ['today', 'schedule', 'banners', 'notify', 'email', 'signups', 'export'];
+const TABS = ['today', 'schedule', 'banners', 'notify', 'email', 'signups', 'fa', 'export'];
 const MODULES = {
   today: () => import('./ls-today.js'),
   banners: () => import('./ls-banners.js'),
   notify: () => import('./ls-notify.js'),
   email: () => import('./ls-email.js'),
   signups: () => import('./ls-signups.js'),
+  fa: () => import('./ls-fa.js'),
   export: () => import('./ls-export.js')
 };
 

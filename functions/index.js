@@ -4524,3 +4524,6 @@ Object.assign(exports, require('./summary'));
 
 // Tuesday milestone watch email for captains and league staff (functions/captain-digest.js)
 Object.assign(exports, require('./captain-digest'));
+
+// FA draft entry requests: email the board on each new one (functions/fa-draft.js)
+Object.assign(exports, require('./fa-draft'));
