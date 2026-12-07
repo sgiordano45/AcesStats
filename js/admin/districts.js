@@ -767,7 +767,7 @@ function renderTiles() {
   $('dstGeocode').hidden = !has;
   $('dstExport').hidden = !has;
   $('dstDrop').classList.toggle('is-compact', has);
-  ['dstDrawCard', 'dstBoard', 'dstPlayersCard'].forEach(x => { $(x).hidden = !has; });
+  ['dstDrawCard', 'dstBoard', 'dstPlayersCard', 'dstRostersCard'].forEach(x => { $(x).hidden = !has; });
   if (!has) return;
   const tile = (v, l, warn) => `<div class="aces-stat${warn ? ' dst-warn' : ''}"><span class="aces-stat-value">${v}</span><span class="aces-stat-label">${esc(l)}</span></div>`;
   $('dstTiles').innerHTML = tile(c.total, 'Players') + tile(c.res, 'Residents') + tile(c.located, 'On the map')
@@ -893,6 +893,74 @@ function renderRows() {
   }).join('');
 }
 
+// ---------------------------------------------------------------------------
+// Rosters view (and print / copy)
+// ---------------------------------------------------------------------------
+
+const lastKey = (id) => (nameParts(S.people[id].name)?.last || '') + ' ' + S.people[id].name.toLowerCase();
+
+function rosterLists() {
+  const lists = Object.fromEntries([...TEAMS, ''].map(k => [k, []]));
+  Object.keys(S.people).filter(active).forEach(id => {
+    const k = TEAMS.includes(S.team[id]) ? S.team[id] : '';
+    lists[k].push(id);
+  });
+  // Residents first, then DPW and out-of-town players; by last name within each
+  const rank = (id) => (isRes(id) ? 0 : isDpw(id) ? 1 : 2);
+  Object.values(lists).forEach(l => l.sort((a, b) => rank(a) - rank(b) || lastKey(a).localeCompare(lastKey(b))));
+  return lists;
+}
+
+function tagOf(id) {
+  if (isDpw(id)) return '<span class="dst-tag">DPW</span>';
+  if (!isRes(id)) return '<span class="dst-tag">Out of town</span>';
+  return '';
+}
+
+function renderRosters() {
+  const lists = rosterLists();
+  const card = (k, ids) => {
+    const res = ids.filter(isRes).length;
+    const talent = ids.reduce((s, id) => s + rating(id).v, 0);
+    return `<article class="dst-roster${k ? '' : ' is-open'}"${k ? ` style="--c: var(--team-${k})"` : ''}>
+      <header class="dst-roster-head">
+        <h3>${k ? `${teamDot(k)}${esc(teamName(k))}` : 'Unassigned'}</h3>
+        <span>${ids.length}</span>
+      </header>
+      ${k ? `<p class="dst-roster-meta">${res} resident${res === 1 ? '' : 's'} &middot; ${ids.length - res} other &middot; talent ${f1(talent)}</p>` : ''}
+      <ol class="dst-roster-list">${ids.length ? ids.map(id => `<li>
+        <span class="dst-roster-name">${esc(S.people[id].name)}${tagOf(id)}</span>
+        <span class="dst-roster-r" title="Talent rating">${f2(rating(id).v)}</span>
+      </li>`).join('') : '<li class="sse-dim">Nobody yet</li>'}</ol>
+    </article>`;
+  };
+  const open = lists[''];
+  $('dstRosterGrid').innerHTML = TEAMS.map(k => card(k, lists[k])).join('') + (open.length ? card('', open) : '');
+  $('dstRosterMeta').textContent = open.length
+    ? `${plural(open.length, 'player')} still unassigned.`
+    : 'Everyone is on a team.';
+}
+
+function rostersText() {
+  const lists = rosterLists();
+  const block = (title, ids) => `${title} (${ids.length})\n${ids.map(id => `  ${S.people[id].name}${isDpw(id) ? ' (DPW)' : !isRes(id) ? ' (out of town)' : ''}`).join('\n') || '  -'}`;
+  const parts = TEAMS.map(k => block(teamName(k).toUpperCase(), lists[k]));
+  if (lists[''].length) parts.push(block('UNASSIGNED', lists['']));
+  return parts.join('\n\n');
+}
+
+function copyRosters() {
+  navigator.clipboard.writeText(rostersText())
+    .then(() => showToast('Rosters copied', 'success'), () => showToast('Could not copy', 'error'));
+}
+
+function printRosters() {
+  document.body.classList.add('dst-printing');
+  const done = () => { document.body.classList.remove('dst-printing'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  window.print();   // dst-printing only matters inside @media print, so a missed afterprint is harmless
+}
+
 function renderAll() {
   const wasHidden = $('dstBoard').hidden;
   renderTiles();
@@ -903,6 +971,7 @@ function renderAll() {
   renderSummary();
   renderFilters();
   renderRows();
+  renderRosters();
   renderMap();
 }
 
@@ -967,6 +1036,8 @@ function bind() {
   });
   $('dstSearch').addEventListener('input', (e) => { S.q = e.target.value; renderRows(); });
   $('dstAddPlayer').addEventListener('click', addPlayer);
+  $('dstCopyRosters').addEventListener('click', copyRosters);
+  $('dstPrintRosters').addEventListener('click', printRosters);
 
   // Team dropdowns and lock boxes, in the table and in map popups
   document.addEventListener('change', (e) => {
