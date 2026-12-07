@@ -232,6 +232,93 @@ export const HELP_SECTIONS = [
   ]
  },
  {
+  "id": "career-mode",
+  "title": "Career Mode",
+  "icon": "gamepad",
+  "audience": "admin",
+  "intro": "Backyard Aces Softball's Career Mode: play as yourself on a real Aces team, swing for your own at-bats, and build a career season after season.",
+  "topics": [
+   {
+    "id": "career-start",
+    "title": "Start a career",
+    "keywords": "career mode start new sign in play as yourself someone else team pick backyard aces softball sim",
+    "body": "<p>Open <a href=\"sim-career.html\">Career Mode</a>. You need to be signed in, because your career is saved to your account and follows you to any device.</p><ol><li><strong>Pick who you play as.</strong> It starts as your linked player, but you can pick anyone on this season's rosters.</li><li><strong>Pick a team to join.</strong> It defaults to that player's real team, but any team works.</li><li>Tap <strong>Start career</strong>.</li></ol><p>Your starting ratings come from that player's real stats: Contact (batting average), Power (extra-base hits), Speed (runs), plus Range, Arm and Pitching. From there they only change through Career Mode. Nothing you do here touches real stats or rosters.</p>"
+   },
+   {
+    "id": "career-year",
+    "title": "How a year works",
+    "keywords": "calendar season summer fall winter offseason dome games schedule year",
+    "body": "<p>Every career year runs on the league's calendar:</p><ol><li><strong>Summer:</strong> 20 games, summer rules (10 in the field, four outfielders).</li><li><strong>Short offseason:</strong> the Aceys, offseason events and the draft.</li><li><strong>Fall:</strong> 12 games at Senior Field.</li><li><strong>Long offseason:</strong> offseason events and the draft.</li></ol><p>Each season ends with playoffs. After your fourth season, the Aces Dome may open, adding a 10-game <strong>winter</strong> season (indoors, so always perfect conditions) between fall and summer.</p>"
+   },
+   {
+    "id": "career-hitting",
+    "title": "Hitting: the tap-timing at-bat",
+    "keywords": "hit swing timing tap pitch button meter green window barrel take ball strike walk strikeout foul count shadow",
+    "body": "<p>You play every one of your own at-bats. The rest of the game is simmed around you.</p><ol><li>Tap <strong>Pitch</strong>. The ball comes in on a slow-pitch arc, about 1.7 seconds to the plate.</li><li>A shadow shows where it will land. It starts big and fuzzy and sharpens as the ball drops. On the mat is a strike; short, long or wide is a ball.</li><li>Tap <strong>Swing</strong> (or tap the picture, or press the space bar) as the ball reaches the plate. Don't tap to take the pitch.</li></ol><p>The meter under the picture shows your timing. The light green band is your hit window and the dark green middle is a <strong>barrel</strong>. A higher Contact rating makes the window wider. Squaring it up in the middle gives you the best shot at a hit; a barrel plus high Power is how extra-base hits and homers happen. Chasing a ball off the mat is weaker contact.</p><ul><li>Counts start at 1-1. Four balls is a walk, three strikes is an out.</li><li>A swing too early or too late is a miss; just inside the window is a foul. A foul with two strikes is an out.</li><li><strong>Sim this at-bat</strong> lets the computer hit for you. <strong>Save and leave</strong> saves the game so you can finish it later.</li></ul>"
+   },
+   {
+    "id": "career-games",
+    "title": "The rest of the game",
+    "keywords": "simmed game plays since last at-bat misplay error hit ejected mascot result points",
+    "body": "<p>Everything except your at-bats is simmed with the same engine as Backyard Aces Softball. Under your at-bat card you'll see what happened since your last trip to the plate.</p><ul><li>The league doesn't score errors: a misplayed ball counts as a hit (a double if he reaches second).</li><li>If you get ejected, the rest of the game sims without you.</li><li>After the game you see the final score, your line and the points you earned.</li></ul>"
+   },
+   {
+    "id": "career-points",
+    "title": "Ratings and points",
+    "keywords": "points ratings raise upgrade cost game points drill points contact power speed range arm pitching max 80",
+    "body": "<p>Ratings run from 20 to 80, with 50 an average player. You raise them with points, using the <strong>+1</strong> buttons under your ratings.</p><p><strong>Game points</strong> work on any rating. Each game gives you 1, plus 1 for a win, 1 for a multi-hit game, 1 for an extra-base hit and 1 for a homer. Some event cards and the Aceys give points too, and a title is worth 5.</p><p><strong>Drill points</strong> only raise their own skill: cage work earns Contact points, tee work Power points, baserunning Speed points. When you raise a rating, that skill's drill points are used first and game points cover the rest. Range, Arm and Pitching have no drills, so game points are how you raise them.</p><p>Each +1 costs more as the rating climbs: 2 points below 45, 3 up to 54, 5 up to 64, 8 up to 74 and 12 up to the max of 80.</p>"
+   },
+   {
+    "id": "career-training",
+    "title": "Training",
+    "keywords": "training drill cage tee baserunning team bonding session level rookie regular veteran all-star legend repeat",
+    "body": "<p>You get <strong>one training session between games</strong>. Pick one of four drills:</p><ul><li><strong>Cage work (Contact):</strong> five reps of stopping a sweeping needle in the green.</li><li><strong>Tee work (Power):</strong> three reps of stopping a power meter as close to full as you can.</li><li><strong>Baserunning (Speed):</strong> tap as fast as you can for five seconds.</li><li><strong>Team bonding (team vibes):</strong> tap the good-vibes messages in the group chat and let the drama scroll by. This raises team vibes instead of earning points.</li></ul><p>Skill drills earn 0 to 3 points depending on how you do. Drills get harder as the skill gets better (Rookie, Regular, Veteran, All-Star, Legend), so your weakest skills are the easiest to improve. You can't run the same drill twice in a row.</p>"
+   },
+   {
+    "id": "career-mood-vibes",
+    "title": "Mood and team vibes",
+    "keywords": "mood team vibes morale boost chips timing window teammates drift",
+    "body": "<p>Two meters show as chips on your career page, each from -2 to +2:</p><ul><li><strong>Mood</strong> is yours. A good mood widens your hit window and a bad one narrows it. It drifts one step back toward even after each game.</li><li><strong>Team vibes</strong> is the clubhouse. Each step moves your teammates' Contact and Power up or down by 2, and it affects who shows up to games. It eases one step back toward even every 3 games.</li></ul><p>Event cards and short-term boosts (like Power +5 for 3 games) also show as chips, with how many games they last.</p>"
+   },
+   {
+    "id": "career-events",
+    "title": "Event cards",
+    "keywords": "events cards group chat choices storyline mascot vegetable in-game between games random",
+    "body": "<p>Between games there's about a 1-in-3 chance of an event card: something that really happened in Aces history (allegedly). Pick a choice and it plays out, sometimes with a random twist. You answer the card before your next game.</p><p>Some cards come up during a game, at most one per game: before one of your at-bats, after a teammate's at-bat, after you strike out, or when a ball is hit to you.</p><p>A few cards are <strong>storylines</strong> that play out over a season, one step every few games. Only the right choice keeps the story going, and nobody tells you which choice that is. Finish the team vegetable storyline and you earn a dugout mascot who dances when you get a hit.</p>"
+   },
+   {
+    "id": "career-short-handed",
+    "title": "Short-handed games",
+    "keywords": "attendance short handed eight seven players sub forfeit move game group chat courtesy catcher roster crunch",
+    "body": "<p>Before each game, attendance is rolled for your team. Good team vibes mean more guys show up. If only 8 or fewer make it, you get a roster crunch card:</p><ul><li><strong>8 players:</strong> you can play. In fall the other team lends a courtesy catcher who can't make plays; in summer it's three outfielders and a borrowed catcher. Or blow up the group chat for a 9th.</li><li><strong>7 players in fall:</strong> get a sub from another team (each player can sub once a season, and a guy already at the field is more likely to say yes), beg the group chat, ask the other captain to move the game, or forfeit.</li><li><strong>7 in summer, or fewer than 7:</strong> beg, move it or forfeit. There are no subs in summer.</li></ul><p>A moved game goes to the end of the schedule (playoff games can't be moved). A forfeit is a loss and costs team vibes and mood. Winning short-handed gives team vibes a boost.</p><p>If you're not the captain, you can still blow up the group chat, but the captain makes the call.</p>"
+   },
+   {
+    "id": "career-captain",
+    "title": "Being captain",
+    "keywords": "captain named batting order spot lineup roster crunch",
+    "body": "<p>An event card may name you captain. As captain you can:</p><ul><li>Choose your own spot in the batting order on your career page.</li><li>Make the calls when you're short-handed: subs, moving games, forfeits.</li></ul>"
+   },
+   {
+    "id": "career-playoffs",
+    "title": "Playoffs",
+    "keywords": "playoffs seeds standings bracket double elimination best of 3 winter title champion",
+    "body": "<p>After the last regular-season game, tap <strong>Start the playoffs</strong>. Your team's real record goes into the final standings; the other teams' seasons are simmed from team strength. All teams make it, seeded by record.</p><ul><li><strong>Fall:</strong> the league's double elimination, one game at a time. The better seed is home, except in the losers' bracket, where the team that dropped from the later winners' round is home.</li><li><strong>Summer:</strong> a bracket where every round is a best-of-3 series.</li><li><strong>Winter:</strong> single games.</li></ul><p>You play your team's games; everything else is simmed. A tie after extra innings is replayed. Playoff stats count in your season and career lines. Win it all for a title and 5 points.</p>"
+   },
+   {
+    "id": "career-offseason",
+    "title": "The offseason and the draft",
+    "keywords": "offseason aceys awards redraft draft fa free agent rookies new players expansion sofa kings super team tanking pick",
+    "body": "<p><strong>The Aceys</strong> come after summer. Your summer line can win the Aces MVP (+5 points), the Batting Title (+4), Slugger of the Year (+4) or RBI King (+3). Otherwise you get a joke award. Sometimes the board grabs the mic and announces a full league redraft instead.</p><p>Then come a few offseason cards (expansion teams, the Sofa Kings, a super team and more), maybe some tanking accusations, and then the draft after every season:</p><ul><li>5 to 10 players don't come back, and the same number of new players join.</li><li>1 or 2 veterans enter the FA draft. You can enter too: stay with your team or put your name in the pool, and whoever picks you is your new team.</li><li>Teams with open spots pick, worst record first.</li><li>In a full redraft, everyone goes back in the pool.</li></ul><p>After your first draft, your career keeps its own league rosters, so every change carries forward. The real site's rosters are never touched.</p>"
+   },
+   {
+    "id": "career-saving",
+    "title": "Saving and starting over",
+    "keywords": "save resume leave restart delete new career",
+    "body": "<p>Your career saves automatically after every at-bat and every game. Leave in the middle of a game and it picks up where you left off.</p><p>To start fresh, use <strong>Start a new career</strong> at the bottom of your career page. That deletes your current career for good: ratings, stats, points and all.</p>"
+   }
+  ]
+ },
+ {
   "id": "captains",
   "title": "Captains and team staff",
   "icon": "clipboard",
