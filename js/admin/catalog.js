@@ -45,6 +45,7 @@ export const ADMIN_GROUPS = [
   ] },
   { id: 'rosters', label: 'Rosters', icon: 'users', items: [
     ['admin/rosters.html', 'Rosters', 'Edit season rosters, import a CSV, copy from the offseason board, fix links', 'league-staff'],
+    ['admin/districts.html', 'Districts', 'Split residents into neighborhood teams on a map; place non-residents', 'league-staff'],
     ['admin/captain-roster-edit.html', 'Edit any roster', 'Roster info for any team', 'admin'],
     ['admin/player-import.html', 'Player import', 'Add players in bulk', 'admin'],
     ['admin/team-audit.html', 'Team audit', 'Check every player\u2019s currentTeam against this season\u2019s rosters', 'league-staff'],

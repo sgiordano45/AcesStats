@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script type="module" src="../js/core/preview-guard.js"></script>
+<link rel="manifest" href="../manifest.json">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#2d5016">
+<meta name="robots" content="noindex">
+<title>Districts - Admin - Mountainside Aces</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=Inter:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="../css/tokens.css">
+<link rel="stylesheet" href="../css/base.css">
+<link rel="stylesheet" href="../css/components.css">
+<link rel="stylesheet" href="../mobile-enhancements.css">
+<link rel="stylesheet" href="../css/admin.css">
+<link rel="stylesheet" href="../css/admin-stats.css">
+<link rel="stylesheet" href="../css/admin-districts.css">
+</head>
+<body class="aces-v2 adm">
+
+<!-- admin/districts.html: neighborhood districts - split Mountainside residents into one district per team
+     on a map, balanced by headcount and (optionally) talent; non-residents are placed by hand (js/admin/districts.js). -->
+
+<div class="adm-shell aces-container" data-page-content>
+  <aside class="adm-side" id="adminSide" aria-label="Admin tools">
+    <div class="adm-filter">
+      <input class="aces-input" id="adminFilter" type="search" placeholder="Find a tool..." aria-label="Find a tool" autocomplete="off">
+    </div>
+    <nav id="adminNav"></nav>
+  </aside>
+
+  <main class="adm-main" id="main">
+    <header class="aces-page-head">
+      <div>
+        <span class="aces-page-kicker" id="adminWho">Admin</span>
+        <h1 class="aces-page-title">Districts</h1>
+      </div>
+      <div class="aces-cluster">
+        <span class="dst-save" id="dstSave"></span>
+        <button class="aces-btn adm-menu-btn" id="adminMenuBtn" type="button" aria-controls="adminSide">All tools</button>
+      </div>
+    </header>
+
+    <p class="stp-intro">Splits the Mountainside residents on the master roster into one district per team, so neighbors play together. Draw the districts, adjust them on the map or in the list, then place each non-resident on a team by hand. Everything saves for all league staff. Addresses stay in this admin-only plan and are never published on the site.</p>
+
+    <div id="dstNote"></div>
+
+    <!-- Step 1: master roster -->
+    <section class="aces-card dst-card" id="dstImportCard">
+      <div class="dst-card-head">
+        <div>
+          <h2 class="aces-card-title">1. Master roster</h2>
+          <p class="sse-sub" id="dstImportMeta">Import <strong>Mountainside Aces Combined Roster 2026.xlsx</strong> (the All Players sheet). Importing again keeps every placement, lock and rating already made.</p>
+        </div>
+        <div class="sse-actions">
+          <button class="aces-btn" id="dstGeocode" type="button" hidden>Find locations</button>
+          <button class="aces-btn is-ghost" id="dstExport" type="button" hidden>Export CSV</button>
+        </div>
+      </div>
+      <label class="sse-drop" id="dstDrop" for="dstFile">
+        <input type="file" id="dstFile" accept=".xlsx,.xls,.csv">
+        <strong>Choose the combined roster</strong> or drop it here
+        <span>Columns used: Name, Residency, Street Address, Fall 2026 Team, Summer 2026 Status, Needs Review</span>
+      </label>
+      <div class="aces-stats agg-tiles" id="dstTiles" hidden></div>
+      <div class="dst-progress" id="dstProgress" hidden><div class="dst-progress-bar" id="dstProgressBar"></div><span id="dstProgressText"></span></div>
+    </section>
+
+    <!-- Step 2: draw -->
+    <section class="aces-card dst-card" id="dstDrawCard" hidden>
+      <div class="dst-card-head">
+        <div>
+          <h2 class="aces-card-title">2. Draw the districts</h2>
+          <p class="sse-sub">Districts are built from households, so people at one address always stay together. Locked players (moved by hand) keep their team when you redraw.</p>
+        </div>
+      </div>
+      <div class="dst-controls">
+        <div class="dst-control">
+          <span>Balance by</span>
+          <div class="aces-segmented" role="group" aria-label="Balance by" id="dstMode">
+            <button class="aces-segment" type="button" data-mode="talent" aria-pressed="true">Talent + headcount</button>
+            <button class="aces-segment" type="button" data-mode="headcount" aria-pressed="false">Headcount only</button>
+          </div>
+          <small id="dstModeHelp"></small>
+        </div>
+        <div class="dst-control" id="dstBalanceWrap">
+          <span>Neighborhoods vs. even talent</span>
+          <div class="dst-range">
+            <span>Tight neighborhoods</span>
+            <input type="range" id="dstBalance" min="0" max="100" step="5" value="60" aria-label="Weight on even talent">
+            <span>Even talent</span>
+          </div>
+          <small>Talent weight <strong id="dstBalanceVal">60</strong>. Higher evens out the teams but stretches districts across town.</small>
+        </div>
+        <div class="dst-control">
+          <span>Team sizes may differ by</span>
+          <span class="aces-select-wrap"><select class="aces-select" id="dstTol" aria-label="Team size tolerance">
+            <option value="0">As even as possible</option>
+            <option value="1" selected>Up to 1 player either way</option>
+            <option value="2">Up to 2 players either way</option>
+          </select></span>
+          <small>Applies to the residents with a location. Non-residents are added on top.</small>
+        </div>
+        <div class="dst-control">
+          <span>Players with no 2026 stats count as</span>
+          <div class="dst-range">
+            <input type="number" class="aces-input dst-num" id="dstUnknown" min="0" max="3" step="0.05" value="0.75" aria-label="Rating for players with no 2026 stats">
+            <span>x an average player</span>
+          </div>
+          <small>Ratings: 2026 Summer and Fall bWAR, where 1.00 is an average player. Click any rating below to override it.</small>
+        </div>
+      </div>
+      <div class="sse-actions dst-draw-actions">
+        <button class="aces-btn is-primary" id="dstDraw" type="button">Draw districts</button>
+        <button class="aces-btn" id="dstReroll" type="button">Try another layout</button>
+        <button class="aces-btn" id="dstShuffle" type="button">Shuffle team colors</button>
+        <button class="aces-btn is-ghost" id="dstUnlock" type="button">Unlock everyone</button>
+        <span class="dst-score" id="dstScore"></span>
+      </div>
+    </section>
+
+    <!-- Map + district summary -->
+    <section class="dst-board" id="dstBoard" hidden>
+      <div class="aces-card dst-map-card">
+        <div class="dst-map-tools">
+          <label class="agg-check"><input type="checkbox" id="dstShowHulls" checked> <span>Shade districts</span></label>
+          <label class="agg-check"><input type="checkbox" id="dstShowLabels" checked> <span>Team labels</span></label>
+          <span class="dst-pin-note" id="dstPinNote" hidden></span>
+        </div>
+        <div id="dstMap" class="dst-map" role="region" aria-label="Map of Mountainside districts"></div>
+      </div>
+      <div class="aces-card dst-sum-card">
+        <h2 class="aces-card-title">Teams</h2>
+        <div class="aces-table-wrap"><table class="aces-table dst-sum">
+          <thead><tr>
+            <th>Team</th><th class="is-num" title="Residents">Res</th><th class="is-num" title="Non-residents">Non</th><th class="is-num">Total</th><th class="is-num" title="Summed talent rating">Talent</th><th class="is-num" title="Average rating per player">Avg</th>
+          </tr></thead>
+          <tbody id="dstSumRows"></tbody>
+          <tfoot id="dstSumFoot"></tfoot>
+        </table></div>
+        <p class="sse-dim dst-sum-note">Click a team to highlight it on the map.</p>
+      </div>
+    </section>
+
+    <!-- Players -->
+    <section class="aces-card dst-card" id="dstPlayersCard" hidden>
+      <div class="dst-card-head">
+        <h2 class="aces-card-title">3. Players</h2>
+        <input class="aces-input dst-search" id="dstSearch" type="search" placeholder="Find a player or street" aria-label="Find a player or street">
+      </div>
+      <div class="aces-segmented dst-filters" role="group" aria-label="Show" id="dstFilters"></div>
+      <div class="aces-table-wrap is-tall"><table class="aces-table dst-players">
+        <thead><tr>
+          <th>Name</th><th>Lives</th><th>Address</th><th>Location</th><th class="is-num">Rating</th><th>Fall 2026</th><th>Team</th><th title="Locked players keep their team when districts are redrawn">Lock</th>
+        </tr></thead>
+        <tbody id="dstRows"></tbody>
+      </table></div>
+    </section>
+  </main>
+</div>
+
+<script type="module" src="../js/admin/districts.js"></script>
+</body>
+</html>
