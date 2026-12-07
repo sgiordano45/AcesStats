@@ -170,6 +170,7 @@ export const DRILLS = Object.freeze({
   cage: { label: 'Cage work', blurb: 'Five pitches. Stop the needle in the green for each one.', stat: 'contact' },
   tee: { label: 'Tee work', blurb: 'Three swings. Stop the power meter as close to full as you can.', stat: 'power' },
   bases: { label: 'Baserunning', blurb: 'Tap as fast as you can for five seconds.', stat: 'speed' },
+  bullpen: { label: 'Bullpen', blurb: 'Five pitches. Stop the arc meter in the green to drop each one on the mat. The green moves every pitch.', stat: 'pitch' },
   vibes: { label: 'Team bonding', blurb: 'Keep the group chat positive: tap the good vibes, let the drama scroll by. Raises team vibes instead of earning points.', stat: 'team' }
 });
 
@@ -193,6 +194,7 @@ export function drillTuning(k, rating, vibes = 0) {
   if (k === 'cage') return { level, sweepMs: Math.round(lerp3(1300, 1100, 820, t)), windowPct: lerp3(22, 16, 8, t) };
   if (k === 'tee') return { level, periodMs: Math.round(lerp3(1100, 900, 620, t)) };
   if (k === 'bases') return { level, goal: Math.round(lerp3(28, 36, 46, t)) };
+  if (k === 'bullpen') return { level, periodMs: Math.round(lerp3(1200, 1000, 700, t)), bandPct: lerp3(26, 18, 10, t) };
   return { level, showMs: Math.round(lerp3(1550, 1300, 900, t)) };
 }
 
@@ -218,8 +220,12 @@ export function ratingCost(r) {
   return v < 45 ? 2 : v < 55 ? 3 : v < 65 ? 5 : v < 75 ? 8 : 12;
 }
 
-/** Ratings the career player can train (pitching only if he can pitch). */
-export const trainable = (pos) => ['contact', 'power', 'speed', 'range', 'arm', ...(pos?.slots?.includes('P') && !pos.wild ? ['pitch'] : [])];
+/** Ratings the career player can train: all six (anyone can work on pitching). */
+export const trainable = () => ['contact', 'power', 'speed', 'range', 'arm', 'pitch'];
+
+/** A natural pitcher (P on his roster position, not a Utility/Flex). */
+export const isPitcher = (pos) => !!(pos?.slots?.includes('P') && !pos.wild);
+export const NON_PITCHER_START = 30;   // where Pitching starts in a career for everyone else
 
 // ---------------------------------------------------------------------------
 // Mood and temporary boosts
@@ -271,6 +277,7 @@ function matches(c, when = {}, ctx = {}) {
   if (when.teamFinish && when.teamFinish !== ctx.teamFinish) return false;
   if (when.needsMascot && !c.mascot) return false;
   if (when.lateSeason && !ctx.lateSeason) return false;
+  if (when.captainOnly && !c.captain) return false;
   return true;
 }
 
@@ -413,8 +420,10 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     playerId: player.id,
     playerName: player.name,
     position: player.position || '-',
-    ratings: { ...player.ratings },
-    startRatings: { ...player.ratings },
+    ratings: { ...player.ratings, pitch: isPitcher(player.pos) ? player.ratings.pitch : NON_PITCHER_START },
+    startRatings: { ...player.ratings, pitch: isPitcher(player.pos) ? player.ratings.pitch : NON_PITCHER_START },
+    pitchSet: true,          // Pitching set up for Career Mode (non-pitchers start at 30)
+    pitchNext: false,        // you pitch your team's next game (no-pitcher card)
     team,
     teamName: teamName || team,
     year: 1,

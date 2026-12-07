@@ -5,6 +5,7 @@
 // phase:
 //   'between'   - fires after a game, before the next one
 //   'ingame'    - interrupts a game at a specific moment (see trigger)
+//   'pregame'   - captains only: comes up when you start a game, before attendance
 //   'offseason' - fires between career seasons; step says where in the offseason
 //                 (order lives in OFFSEASON_STEPS, js/domain/sim-career-draft.js):
 //                 'aceys' -> 'events' -> 'preDraft' -> 'faDecision' -> draft
@@ -49,6 +50,7 @@
 //   oncePerCareer: true                never repeats
 //   oncePerSeason: true                at most once a season
 //   needsMascot: true                  only once the team has its mascot
+//   captainOnly: true                  only when you're the captain
 //   lateSeason: true                   only in the last quarter of the regular season
 //   teammatePick: 'leastGames'         {teammate} is the guy who's missed the most games
 //   always: true                       fires every time its step comes up
@@ -508,6 +510,22 @@ export const CAREER_EVENTS = [
     ]
   },
 
+  // ---------- PRE-GAME (captains) ----------
+
+  {
+    id: 'no-pitcher',
+    phase: 'pregame',
+    captainOnly: true,
+    oncePerSeason: true,
+    title: 'Whoops, No Pitcher',
+    text: 'A water main broke at {pitcher}\'s office and he\'s stuck at work. First pitch is in 20 minutes. Somebody has to pitch, and you\'re the captain.',
+    special: 'youPitch',
+    choices: [
+      { label: 'Grab the ball', result: 'You take the mound. The dugout goes very quiet. Someone mutters "here we go."', effects: { teamMood: -2 } },
+      { label: 'Grab the ball and promise wings after', result: 'You take the mound. The wings help a little, but the dugout is still nervous.', effects: { teamMood: -2, mood: 1 } }
+    ]
+  },
+
   // ---------- IN-GAME ----------
 
   {
@@ -619,3 +637,4 @@ export const CAREER_EVENTS = [
 // mascotAway         - the mascot misses the next game
 // rainout            - your next game moves to the end of the schedule
 // acesDome           - the Aces Dome opens: a winter season (10 games, indoors) joins the calendar
+// youPitch           - your regular pitcher misses this game and you pitch all of it

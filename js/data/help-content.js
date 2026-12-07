@@ -242,7 +242,7 @@ export const HELP_SECTIONS = [
     "id": "career-start",
     "title": "Start a career",
     "keywords": "career mode start new sign in play as yourself someone else team pick backyard aces softball sim",
-    "body": "<p>Open <a href=\"sim-career.html\">Career Mode</a>. You need to be signed in, because your career is saved to your account and follows you to any device.</p><ol><li><strong>Pick who you play as.</strong> It starts as your linked player, but you can pick anyone on this season's rosters.</li><li><strong>Pick a team to join.</strong> It defaults to that player's real team, but any team works.</li><li>Tap <strong>Start career</strong>.</li></ol><p>Your starting ratings come from that player's real stats: Contact (batting average), Power (extra-base hits), Speed (runs), plus Range, Arm and Pitching. From there they only change through Career Mode. Nothing you do here touches real stats or rosters.</p>"
+    "body": "<p>Open <a href=\"sim-career.html\">Career Mode</a>. You need to be signed in, because your career is saved to your account and follows you to any device.</p><ol><li><strong>Pick who you play as.</strong> It starts as your linked player, but you can pick anyone on this season's rosters.</li><li><strong>Pick a team to join.</strong> It defaults to that player's real team, but any team works.</li><li>Tap <strong>Start career</strong>.</li></ol><p>Your starting ratings come from that player's real stats: Contact (batting average), Power (extra-base hits), Speed (runs), plus Range, Arm and Pitching. Pitching starts at 30 unless the player is a pitcher. From there ratings only change through Career Mode. Nothing you do here touches real stats or rosters.</p>"
    },
    {
     "id": "career-year",
@@ -266,13 +266,13 @@ export const HELP_SECTIONS = [
     "id": "career-points",
     "title": "Ratings and points",
     "keywords": "points ratings raise upgrade cost game points drill points contact power speed range arm pitching max 80",
-    "body": "<p>Ratings run from 20 to 80, with 50 an average player. You raise them with points, using the <strong>+1</strong> buttons under your ratings.</p><p><strong>Game points</strong> work on any rating. Each game gives you 1, plus 1 for a win, 1 for a multi-hit game, 1 for an extra-base hit and 1 for a homer. Some event cards and the Aceys give points too, and a title is worth 5.</p><p><strong>Drill points</strong> only raise their own skill: cage work earns Contact points, tee work Power points, baserunning Speed points. When you raise a rating, that skill's drill points are used first and game points cover the rest. Range, Arm and Pitching have no drills, so game points are how you raise them.</p><p>Each +1 costs more as the rating climbs: 2 points below 45, 3 up to 54, 5 up to 64, 8 up to 74 and 12 up to the max of 80.</p>"
+    "body": "<p>Ratings run from 20 to 80, with 50 an average player. You raise them with points, using the <strong>+1</strong> buttons under your ratings.</p><p><strong>Game points</strong> work on any rating. Each game gives you 1, plus 1 for a win, 1 for a multi-hit game, 1 for an extra-base hit and 1 for a homer. Some event cards and the Aceys give points too, and a title is worth 5.</p><p><strong>Drill points</strong> only raise their own skill: cage work earns Contact points, tee work Power points, baserunning Speed points, the bullpen Pitching points. When you raise a rating, that skill's drill points are used first and game points cover the rest. Range and Arm have no drills, so game points are how you raise them.</p><p>Each +1 costs more as the rating climbs: 2 points below 45, 3 up to 54, 5 up to 64, 8 up to 74 and 12 up to the max of 80.</p>"
    },
    {
     "id": "career-training",
     "title": "Training",
-    "keywords": "training drill cage tee baserunning team bonding session level rookie regular veteran all-star legend repeat",
-    "body": "<p>You get <strong>one training session between games</strong>. Pick one of four drills:</p><ul><li><strong>Cage work (Contact):</strong> five reps of stopping a sweeping needle in the green.</li><li><strong>Tee work (Power):</strong> three reps of stopping a power meter as close to full as you can.</li><li><strong>Baserunning (Speed):</strong> tap as fast as you can for five seconds.</li><li><strong>Team bonding (team vibes):</strong> tap the good-vibes messages in the group chat and let the drama scroll by. This raises team vibes instead of earning points.</li></ul><p>Skill drills earn 0 to 3 points depending on how you do. Drills get harder as the skill gets better (Rookie, Regular, Veteran, All-Star, Legend), so your weakest skills are the easiest to improve. You can't run the same drill twice in a row.</p>"
+    "keywords": "training drill cage tee baserunning bullpen pitching team bonding session level rookie regular veteran all-star legend repeat",
+    "body": "<p>You get <strong>one training session between games</strong>. Pick one of five drills:</p><ul><li><strong>Cage work (Contact):</strong> five reps of stopping a sweeping needle in the green.</li><li><strong>Tee work (Power):</strong> three reps of stopping a power meter as close to full as you can.</li><li><strong>Baserunning (Speed):</strong> tap as fast as you can for five seconds.</li><li><strong>Bullpen (Pitching):</strong> five pitches; stop the arc meter in the green to drop each one on the mat. The green moves every pitch.</li><li><strong>Team bonding (team vibes):</strong> tap the good-vibes messages in the group chat and let the drama scroll by. This raises team vibes instead of earning points.</li></ul><p>Skill drills earn 0 to 3 points depending on how you do. Drills get harder as the skill gets better (Rookie, Regular, Veteran, All-Star, Legend), so your weakest skills are the easiest to improve. You can't run the same drill twice in a row.</p>"
    },
    {
     "id": "career-mood-vibes",
@@ -296,7 +296,7 @@ export const HELP_SECTIONS = [
     "id": "career-captain",
     "title": "Being captain",
     "keywords": "captain named batting order spot lineup roster crunch",
-    "body": "<p>An event card may name you captain. As captain you can:</p><ul><li>Choose your own spot in the batting order on your career page.</li><li>Make the calls when you're short-handed: subs, moving games, forfeits.</li></ul>"
+    "body": "<p>An event card may name you captain. As captain you can:</p><ul><li>Choose your own spot in the batting order on your career page.</li><li>Make the calls when you're short-handed: subs, moving games, forfeits.</li><li>Deal with whatever goes wrong before first pitch. If your pitcher gets stuck at work, you pitch the whole game yourself, and the team's nerves take a hit.</li></ul>"
    },
    {
     "id": "career-playoffs",

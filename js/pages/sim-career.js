@@ -30,7 +30,7 @@ import { bestNine, showUp, rotationPlan, fieldSlots } from '../domain/sim-teams.
 import {
   CALENDAR, calendarStop, calendarOf, DOME_AFTER_SEASONS, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
-  DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, effectiveRatings, afterGame,
+  DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, isPitcher, NON_PITCHER_START, effectiveRatings, afterGame,
   EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
   CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward
 } from '../domain/sim-career.js';
@@ -365,7 +365,11 @@ function renderHub() {
   if (c.mascot && $('crMascotHub')) mountMascot($('crMascotHub'), c.mascot, { always: true });
   if (pending) {
     const ev = variantFor(pending, c, {});
-    eventCard($('crEvent'), ev, { ...(c.vars || {}), ...(c.pending.vars || {}) }, { onDone: () => { c.pending = null; save(); renderHub(); } });
+    const resume = c.pending.resume;   // a pre-game card: carry on starting that game afterwards
+    eventCard($('crEvent'), ev, { ...(c.vars || {}), ...(c.pending.vars || {}) }, {
+      kicker: resume ? 'Before the game' : '',
+      onDone: () => { c.pending = null; save(); if (resume) preGame({ ...resume, checked: true }); else renderHub(); }
+    });
   }
   $('crHub').querySelectorAll('[data-raise]').forEach((b) => b.addEventListener('click', () => raise(b.dataset.raise)));
   $('crHub').querySelectorAll('[data-drill]').forEach((b) => b.addEventListener('click', () => startDrill(b.dataset.drill)));
@@ -495,8 +499,13 @@ function beginGame({ opp: oppKey, home: atHome, sched, playoff }, { ids = null, 
   const g = newGame({ away, home, league: leagueSummary(league), conditions: stop().indoor ? 'perfect' : randomConditions(), park: fmt().park });
   const noMascot = !!c.mascotAway;
   c.mascotAway = false;
+  const pitched = !!c.pitchNext && !!mine.roster[c.playerId];
+  if (pitched) forcePitcher(mine, c.playerId);
+  c.pitchNext = false;
+  c.pitchOut = null;
   g.career = {
     noMascot,
+    pitched,           // you pitched this one (no-pitcher card)
     mine: atHome ? 1 : 0, sched, playoff, seen: 0,
     short: ids ? ids.length + (sub ? 1 : 0) : 0,   // how many showed, when it was 8 or fewer
     sub: sub ? sub.name : '',
@@ -887,6 +896,7 @@ function finishGame() {
         <div class="cr-tile"><b>${po ? (({ w, l }) => `${w}-${l}`)(playoffRecord(c.playoffs, c.team)) : recText(c.record)}</b><span>${esc(c.teamName)}${po ? ' in the playoffs' : ''}</span></div>
       </div>
       ${poNote ? `<p class="cr-note">${esc(poNote)}</p>` : ''}
+      ${g.career.pitched ? (({ outs, r, h, bb }) => `<p class="cr-note">On the mound: ${Math.floor(outs / 3)}${outs % 3 ? `.${outs % 3}` : ''} innings, ${r} run${r === 1 ? '' : 's'}, ${h} hit${h === 1 ? '' : 's'}, ${bb} walk${bb === 1 ? '' : 's'}.</p>`)(g.teams[mi].pit) : ''}
       ${g.career.ejected ? '<p class="cr-muted">You watched the rest from the parking lot.</p>' : ''}
       ${recap}
       ${c.pending ? '<p class="cr-note">Something happened after the game...</p>' : ''}
@@ -921,7 +931,9 @@ function rollAttendance() {
   const most = Math.max(1, ...roster.map((p) => p.line?.g || 0));
   const chance = (p) => Math.min(0.97, Math.max(0.15, Math.min(0.95, Math.max(0.25, (p.line?.g || 0) / most)) + 0.04 * v));
   const here = new Set(roster.filter((p) => p.id === c.playerId || Math.random() < chance(p)).map((p) => p.id));
-  const rest = roster.filter((p) => !here.has(p.id)).sort((a, b) => chance(b) - chance(a));
+  if (c.pitchNext && c.pitchOut) here.delete(c.pitchOut);   // stuck at work (no-pitcher card)
+  const away = new Set(c.pitchNext && c.pitchOut ? [c.pitchOut] : []);
+  const rest = roster.filter((p) => !here.has(p.id) && !away.has(p.id)).sort((a, b) => chance(b) - chance(a));
   // Short? Call guys in, likeliest first; not everyone picks up.
   const pCall = Math.min(0.9, Math.max(0.3, CRUNCH.callIn + 0.1 * v));
   while (here.size < Math.min(8, roster.length) && rest.length) { const p = rest.shift(); if (Math.random() < pCall) here.add(p.id); }
@@ -932,9 +944,42 @@ function rollAttendance() {
   return roster.filter((p) => here.has(p.id)).map((p) => p.id);
 }
 
+/** Your team's regular pitcher (not you): the best natural pitcher on the roster. */
+function regularPitcher() {
+  const c = C.career;
+  const ps = rosterOf(c.team).filter((p) => p.id !== c.playerId && isPitcher(p.pos));
+  return ps.length ? ps.reduce((a, b) => ((b.ratings.pitch || 0) > (a.ratings.pitch || 0) ? b : a)) : null;
+}
+
+/** Put the career player on the mound for the whole game; whoever was pitching sits or takes his spot. */
+function forcePitcher(team, id) {
+  for (const f of [team.field, ...(team.plan || [])]) {
+    if (!f) continue;
+    const old = f.P;
+    const mine = Object.keys(f).find((k) => f[k] === id);
+    f.P = id;
+    if (mine && mine !== 'P') {
+      if (old && old !== id) f[mine] = old;
+      else delete f[mine];
+    }
+  }
+}
+
 /** Check attendance before a game: 9+ just plays; 8 or fewer brings up the crunch. */
 function preGame(spec) {
   const c = C.career;
+  // Captains: once in a while something goes wrong before first pitch (the no-pitcher card).
+  if (!spec.checked && c.captain && Math.random() < 0.08) {
+    const reg = regularPitcher();
+    const list = reg ? eligibleEvents(CAREER_EVENTS, c, { phase: 'pregame' }) : [];
+    if (list.length) {
+      const ev = pickEvent(list);
+      c.pending = { id: ev.id, vars: { team: c.teamName, pitcher: reg.name, pitcherId: reg.id }, resume: spec };
+      save();
+      renderHub();
+      return;
+    }
+  }
   const ids = rollAttendance();
   if (ids.length >= 9) { beginGame(spec, { ids }); return; }
   c.pregame = { spec, ids, begged: false, moveTried: false, subTried: [], sub: null, candidates: null, log: [] };
@@ -1483,6 +1528,10 @@ function runSpecial(name, { game = null, ctx = {}, vars = {} } = {}) {
     case 'ejectBoth':
       if (game) { if (ctx.teammateId) removeFromLineup(game, game.career.mine, ctx.teammateId); ejectMe(); }
       return 'You\'re both done for the day. The rest of the game sims without you, and the umps will remember this for 3 games.';
+    case 'youPitch':
+      c.pitchNext = true;
+      c.pitchOut = vars.pitcherId || null;
+      return `${vars.pitcher || 'Your pitcher'} won't make it. You're pitching the whole game, with your Pitching rating of ${Math.round(c.ratings.pitch)}.`;
     case 'mascotAway':
       c.mascotAway = true;
       return `${MASCOTS[c.mascot]?.name || 'The mascot'} misses the next game.`;
@@ -1617,6 +1666,7 @@ function startDrill(k) {
   if (!C.career.trainReady || k === C.career.lastDrill) return;
   if (k === 'bases') return drillBases();
   if (k === 'vibes') return drillVibes();
+  if (k === 'bullpen') return drillBullpen();
   const reps = k === 'cage' ? 5 : 3;
   // Harder as the skill gets better: faster needle, smaller green.
   const tune = drillLevel(k);
@@ -1727,6 +1777,63 @@ function drillVibes() {
   });
 }
 
+// Bullpen: an oscillating arc meter; stop it in the green (which moves every pitch) to drop it on the mat.
+function drillBullpen() {
+  const tune = drillLevel('bullpen');
+  const REPS = 5;
+  let rep = 0;
+  let strikes = 0;
+  let t0 = 0;
+  let raf = 0;
+  let live = false;
+  let band = [0, 0];
+  const newBand = () => {
+    const left = 8 + Math.random() * (84 - tune.bandPct);
+    band = [left, left + tune.bandPct];
+  };
+  newBand();
+  drillShell('bullpen', `
+    <div class="cr-meter is-drill" aria-hidden="true">
+      <div class="cr-barrel" id="crBand" style="left:${band[0]}%;width:${tune.bandPct}%"></div>
+      <div class="cr-needle" id="crNeedle" style="left:0%"></div>
+    </div>
+    <div class="cr-row cr-small cr-muted"><span>Flat</span><span>Moon ball</span></div>
+    <p class="cr-msg" id="crMsg" aria-live="polite">Pitch 1 of ${REPS}</p>
+    <button type="button" class="aces-btn is-primary cr-swing" id="crSwing">Wind up</button>`);
+  const pos = (now) => ((1 - Math.cos((2 * Math.PI * (now - t0)) / tune.periodMs)) / 2) * 100;
+  const frame = (now) => {
+    if (!live) return;
+    $('crNeedle').style.left = `${pos(now)}%`;
+    raf = requestAnimationFrame(frame);
+  };
+  $('crSwing').addEventListener('click', () => {
+    if (!live) {
+      t0 = performance.now();
+      live = true;
+      $('crSwing').textContent = 'Release';
+      raf = requestAnimationFrame(frame);
+      return;
+    }
+    live = false;
+    cancelAnimationFrame(raf);
+    const p = pos(performance.now());
+    rep += 1;
+    const hit = p >= band[0] && p <= band[1];
+    strikes += hit ? 1 : 0;
+    const line = hit ? 'Right on the mat.' : p < band[0] ? 'Too flat. Ball.' : 'Way too high. Ball.';
+    if (rep >= REPS) {
+      $('crMsg').textContent = line;
+      $('crSwing').disabled = true;
+      setTimeout(() => finishDrill('bullpen', strikes / REPS, `${strikes} of ${REPS} on the mat.`), 700);
+      return;
+    }
+    newBand();
+    $('crBand').style.left = `${band[0]}%`;
+    $('crMsg').textContent = `${line} Pitch ${rep + 1} of ${REPS}.`;
+    $('crSwing').textContent = 'Wind up';
+  });
+}
+
 function drillBases() {
   const SECS = 5;
   const GOAL = drillLevel('bases').goal;   // faster runners need more taps
@@ -1799,7 +1906,15 @@ if (!user) {
       c.pregame ??= null; c.subsUsed ??= [];
       c.off ??= null; c.league ??= null; c.lastStandings ??= []; c.mods ??= {}; c.rival ??= ''; c.awards ??= [];
       // Careers that reached the offseason before it existed: start it properly.
-      c.seenSeason ??= []; c.dome ??= false; c.mascotAway ??= false;
+      c.seenSeason ??= []; c.dome ??= false; c.mascotAway ??= false; c.pitchNext ??= false; c.pitchOut ??= null;
+      if (!c.pitchSet) {
+        const base = C.byId.get(c.playerId);
+        if (base && !isPitcher(base.pos) && c.ratings.pitch === c.startRatings?.pitch && c.ratings.pitch > NON_PITCHER_START) {
+          c.ratings.pitch = NON_PITCHER_START;
+          c.startRatings.pitch = NON_PITCHER_START;
+        }
+        c.pitchSet = true;
+      }
       if (calendarStop(c.stop, c.dome).kind === 'offseason' && !c.off) c.off = { steps: [...(calendarStop(c.stop, c.dome).steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
       c.trainReady ??= true; c.captain ??= false; c.batSpot ??= 0; c.lateNext ??= false; c.pending ??= null;
       if (c.game?.career) Object.assign(c.game.career, { timing: 0, late: false, ejected: false, evDone: false, queue: null, ...c.game.career });
