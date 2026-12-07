@@ -119,7 +119,15 @@ function normAddr(a) {
   return s.replace(/\s+/g, ' ').trim();
 }
 
-const isRes = (id) => S.people[id]?.res === 'Resident';
+// DPW workers live in town but are placed by hand like non-residents (people[id].dpw)
+const isRes = (id) => S.people[id]?.res === 'Resident' && !S.people[id]?.dpw;
+const isDpw = (id) => S.people[id]?.res === 'Resident' && !!S.people[id]?.dpw;
+/** Review notes still open: the imported flags minus the ones cleared here. */
+const reviewOf = (id) => {
+  const p = S.people[id];
+  const done = new Set(p?.cleared || []);
+  return String(p?.review || '').split(' | ').map(x => x.trim()).filter(x => x && !done.has(x));
+};
 const active = (id) => !S.skip[id];
 const located = (id) => ['exact', 'street', 'manual'].includes(S.geo[id]?.q);
 
@@ -274,8 +282,15 @@ async function importFile(file) {
       used.add(id);
       const old = S.people[id];
       const res = r.res || old?.res || 'Resident';
-      next[id] = { name: r.name, res, addr: r.addr, fallTeam: r.fallTeam, summer: r.summer, review: r.review, ...(old?.ro !== undefined ? { ro: old.ro } : {}) };
-      if (S.geo[id] && S.geo[id].q !== 'manual' && normAddr(S.geo[id].addr) !== normAddr(r.addr)) { delete S.geo[id]; moved++; }
+      const keepAddr = old?.addrManual && old.addr;
+      next[id] = {
+        name: r.name, res, addr: keepAddr ? old.addr : r.addr, fallTeam: r.fallTeam, summer: r.summer, review: r.review,
+        ...(old?.ro !== undefined ? { ro: old.ro } : {}),
+        ...(keepAddr ? { addrManual: true } : {}),
+        ...(old?.dpw ? { dpw: true } : {}),
+        ...(old?.cleared?.length ? { cleared: old.cleared } : {})
+      };
+      if (S.geo[id] && S.geo[id].q !== 'manual' && normAddr(S.geo[id].addr) !== normAddr(next[id].addr)) { delete S.geo[id]; moved++; }
     });
     const gone = Object.keys(S.people).filter(id => !next[id]);
     if (gone.length && !(await confirmModal(`${plural(gone.length, 'player')} in the saved plan ${gone.length === 1 ? 'is' : 'are'} not in this file and will be removed: ${gone.slice(0, 12).map(id => S.people[id].name).join(', ')}${gone.length > 12 ? ', ...' : ''}`, { title: 'Import roster', confirmLabel: 'Import' }))) return;
@@ -467,6 +482,33 @@ function setLock(id, on) {
   queueSave();
 }
 
+function markReviewed(id) {
+  const p = S.people[id];
+  p.cleared = [...new Set([...(p.cleared || []), ...reviewOf(id)])];
+  renderAll();
+  queueSave();
+  showToast(`${p.name} marked reviewed`, 'success');
+}
+
+async function toggleDpw(id) {
+  const p = S.people[id];
+  if (p.dpw) {
+    delete p.dpw;
+    delete S.team[id];
+    renderAll();
+    queueSave();
+    showToast(`${p.name} is a regular resident again. Redraw or pick his team.`, 'success');
+    return;
+  }
+  if (!(await confirmModal(`Mark ${p.name} as DPW? He'll be treated like an out-of-town player: off the map and out of the district drawing, and you place him on a team by hand. His current team is cleared.`, { title: 'DPW', confirmLabel: 'Mark as DPW' }))) return;
+  p.dpw = true;
+  delete S.team[id];
+  delete S.locked[id];
+  renderAll();
+  queueSave();
+  showToast(`${p.name} marked DPW. Place him from the Team dropdown.`, 'success');
+}
+
 async function skipPlayer(id) {
   const p = S.people[id];
   const why = await promptModal(`Leave ${p.name} out of the districts? He comes off the map, the team counts and any team he was on. Reason (optional):`, { title: 'Skip player', placeholder: 'Moved out of town, not eligible, not playing...', okLabel: 'Skip' });
@@ -501,6 +543,11 @@ async function editAddress(id) {
   const v = await promptModal(`Street address for ${p.name} (Mountainside is added for you).`, { title: 'Address', defaultValue: p.addr || '', placeholder: '123 Main St' });
   if (v === null || v === undefined || v.trim() === p.addr) return;
   p.addr = v.trim();
+  p.addrManual = !!p.addr;   // kept over the spreadsheet on re-import
+  if (p.addr) {
+    const missing = reviewOf(id).filter(x => /no street address|no address/i.test(x));
+    if (missing.length) p.cleared = [...new Set([...(p.cleared || []), ...missing])];
+  }
   delete S.geo[id];
   queueSave();
   renderAll();
@@ -642,7 +689,8 @@ function counts() {
     non: non.length,
     nonOpen: non.filter(id => !TEAMS.includes(S.team[id])).length,
     resOpen: res.filter(id => !TEAMS.includes(S.team[id])).length,
-    review: ids.filter(id => S.people[id].review).length,
+    review: ids.filter(id => reviewOf(id).length).length,
+    dpw: ids.filter(isDpw).length,
     locked: ids.filter(id => S.locked[id]).length,
     skipped: all.length - ids.length
   };
@@ -721,7 +769,8 @@ function filtered() {
       case 'non': return !isRes(id);
       case 'loc': return isRes(id) && !located(id);
       case 'open': return !TEAMS.includes(S.team[id]);
-      case 'review': return !!p.review;
+      case 'review': return reviewOf(id).length > 0;
+      case 'dpw': return isDpw(id);
       case 'locked': return !!S.locked[id];
       default: return true;
     }
@@ -733,9 +782,15 @@ function filtered() {
 
 function renderFilters() {
   const c = counts();
-  const f = [['all', 'All', c.total], ['res', 'Residents', c.res], ['non', 'Non-residents', c.non], ['loc', 'Needs location', c.needLoc],
-    ['open', 'Unassigned', c.resOpen + c.nonOpen], ['review', 'Needs review', c.review], ['locked', 'Locked', c.locked], ['skipped', 'Skipped', c.skipped]];
+  const f = [['all', 'All', c.total], ['res', 'Residents', c.res], ['non', 'Non-residents + DPW', c.non], ['loc', 'Needs location', c.needLoc],
+    ['open', 'Unassigned', c.resOpen + c.nonOpen], ['review', 'Needs review', c.review], ['dpw', 'DPW', c.dpw], ['locked', 'Locked', c.locked], ['skipped', 'Skipped', c.skipped]];
   $('dstFilters').innerHTML = f.map(([id, l, n]) => `<button class="aces-segment" type="button" data-filter="${id}" aria-pressed="${S.filter === id}">${esc(l)} ${n}</button>`).join('');
+}
+
+function lives(id) {
+  if (isDpw(id)) return `<span class="aces-badge is-brand" title="Lives in town, placed by hand like a non-resident">DPW</span> <button class="dst-link" type="button" data-dpw="${esc(id)}">Undo</button>`;
+  if (isRes(id)) return `Resident <button class="dst-link" type="button" data-dpw="${esc(id)}" title="Treat as out of town with a team placed by hand">DPW</button>`;
+  return '<span class="aces-badge is-outline">Non-res</span>';
 }
 
 function renderRows() {
@@ -752,22 +807,23 @@ function renderRows() {
     if (!active(id)) {
       return `<tr class="dst-skipped">
         <td><strong>${esc(p.name)}</strong>${p.summer ? `<div class="sse-dim dst-small">Summer: ${esc(p.summer)}</div>` : ''}</td>
-        <td>${res ? 'Resident' : '<span class="aces-badge is-outline">Non-res</span>'}</td>
+        <td>${lives(id)}</td>
         <td>${p.addr ? esc(p.addr) : '<span class="sse-dim">-</span>'}</td>
         <td colspan="5"><span class="aces-badge is-outline">Skipped</span> ${esc(S.skip[id])}</td>
         <td><button class="dst-link" type="button" data-unskip="${esc(id)}">Restore</button></td>
       </tr>`;
     }
     const rtitle = r.src === 'stats' ? `2026 bWAR (${S.stats[id].statName}, ${S.stats[id].seasons.join(' + ')})` : r.src === 'override' ? 'Set by hand' : 'No 2026 stats: the no-stats value';
-    return `<tr class="${p.review ? 'dst-review' : ''}${S.pinFor === id ? ' is-pinning' : ''}">
-      <td><strong>${esc(p.name)}</strong>${p.review ? ` <span class="aces-badge is-alert" title="${esc(p.review)}">Review</span>` : ''}${p.summer ? `<div class="sse-dim dst-small">Summer: ${esc(p.summer)}</div>` : ''}${p.review ? `<div class="dst-small dst-review-text">${esc(p.review)}</div>` : ''}</td>
-      <td>${res ? 'Resident' : '<span class="aces-badge is-outline">Non-res</span>'}</td>
-      <td>${p.addr ? esc(p.addr) : '<span class="sse-dim">-</span>'}${res ? ` <button class="dst-link" type="button" data-addr="${esc(id)}">Edit</button>` : ''}</td>
+    const rv = reviewOf(id).join(' | ');
+    return `<tr class="${rv ? 'dst-review' : ''}${S.pinFor === id ? ' is-pinning' : ''}">
+      <td><strong>${esc(p.name)}</strong>${rv ? ` <span class="aces-badge is-alert" title="${esc(rv)}">Review</span>` : ''}${p.summer ? `<div class="sse-dim dst-small">Summer: ${esc(p.summer)}</div>` : ''}${rv ? `<div class="dst-small dst-review-text">${esc(rv)} <button class="dst-link" type="button" data-reviewed="${esc(id)}">Mark reviewed</button></div>` : ''}</td>
+      <td>${lives(id)}</td>
+      <td>${p.addr ? esc(p.addr) : '<span class="sse-dim">-</span>'}${res || isDpw(id) ? ` <button class="dst-link" type="button" data-addr="${esc(id)}">Edit</button>` : ''}</td>
       <td>${loc}</td>
       <td class="is-num"><button class="dst-rating${r.src === 'override' ? ' is-override' : r.src === 'none' ? ' is-est' : ''}" type="button" data-rating="${esc(id)}" title="${esc(rtitle)}">${f2(r.v)}</button></td>
       <td>${p.fallTeam ? `${teamDot(p.fallTeam)}${esc(p.fallTeam)}` : '<span class="sse-dim">-</span>'}</td>
       <td>${teamSelect(id, 'row')}</td>
-      <td>${res ? `<input type="checkbox" class="dst-lock" data-lock="${esc(id)}"${S.locked[id] ? ' checked' : ''} aria-label="Lock ${esc(p.name)}">` : '<span class="sse-dim" title="Non-residents are always placed by hand">-</span>'}</td>
+      <td>${res ? `<input type="checkbox" class="dst-lock" data-lock="${esc(id)}"${S.locked[id] ? ' checked' : ''} aria-label="Lock ${esc(p.name)}">` : '<span class="sse-dim" title="Non-residents and DPW are always placed by hand">-</span>'}</td>
       <td><button class="dst-link" type="button" data-skip="${esc(id)}" title="Leave out of the districts (moved away, not eligible)">Skip</button></td>
     </tr>`;
   }).join('');
@@ -795,7 +851,7 @@ function exportCsv() {
   const lines = [['Name', 'Residency', 'Address', 'Team', 'Locked', 'Rating', 'Rating source', 'Fall 2026 Team', 'Location', 'Skipped'].map(q).join(',')];
   Object.keys(S.people).sort((a, b) => (S.team[a] || 'zz').localeCompare(S.team[b] || 'zz') || S.people[a].name.localeCompare(S.people[b].name)).forEach(id => {
     const p = S.people[id], r = rating(id);
-    lines.push([p.name, p.res, p.addr, teamName(S.team[id]), S.locked[id] ? 'Yes' : '', f2(r.v), r.src, p.fallTeam, isRes(id) ? (S.geo[id]?.q || '') : '', S.skip[id] || ''].map(q).join(','));
+    lines.push([p.name, isDpw(id) ? 'Resident (DPW)' : p.res, p.addr, teamName(S.team[id]), S.locked[id] ? 'Yes' : '', f2(r.v), r.src, p.fallTeam, isRes(id) ? (S.geo[id]?.q || '') : '', S.skip[id] || ''].map(q).join(','));
   });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([lines.join('\n')], { type: 'text/csv' }));
@@ -861,7 +917,9 @@ function bind() {
   $('dstRows').addEventListener('click', (e) => {
     const b = e.target.closest('button');
     if (!b) return;
-    if (b.dataset.skip) skipPlayer(b.dataset.skip);
+    if (b.dataset.dpw) toggleDpw(b.dataset.dpw);
+    else if (b.dataset.reviewed) markReviewed(b.dataset.reviewed);
+    else if (b.dataset.skip) skipPlayer(b.dataset.skip);
     else if (b.dataset.unskip) unskipPlayer(b.dataset.unskip);
     else if (b.dataset.rating) editRating(b.dataset.rating);
     else if (b.dataset.addr) editAddress(b.dataset.addr);
