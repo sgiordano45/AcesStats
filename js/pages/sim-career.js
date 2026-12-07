@@ -1449,9 +1449,27 @@ function effectsText(eff = {}, inGame = false, vars = {}) {
   return out;
 }
 
+/**
+ * Fill in any name a card's text needs but wasn't saved with it (a card made by an
+ * older cached copy of this page, say), so the player never sees {other} or {teammate}.
+ */
+function cardDefaults(vars = {}) {
+  const c = C.career;
+  const out = { ...vars };
+  out.team ??= c.teamName;
+  if (out.other == null) {
+    const others = teamKeys().filter((k) => k !== c.team);
+    out.other = others.length ? capWords(others[Math.floor(Math.random() * others.length)]) : 'Silver';
+  }
+  out.teammate ??= randomTeammate();
+  if (out.mascot == null && c.mascot) out.mascot = MASCOTS[c.mascot]?.name;
+  return out;
+}
+
 /** Show an event card in el; after a choice, show what happened and a Continue button. */
 function eventCard(el, ev, vars, { game = null, ctx = {}, kicker = '', onDone }) {
   if (!ev) { onDone(); return; }
+  vars = cardDefaults(vars);
   const kick = kicker || (game ? 'During the game' : 'Between games');
   el.innerHTML = `<p class="cr-kicker">${esc(kick)}</p>
     <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
