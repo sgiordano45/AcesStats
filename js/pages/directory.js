@@ -2,13 +2,14 @@
 // aces-directory.html (signed-in members): two tabs.
 //
 //   Members           everyone who opted in on me.html#directory: name, team,
-//                     phone, occupation and skills, searchable and by team.
+//                     phone, occupation, skills and birthday, searchable and
+//                     by team, with a "Birthdays this week" strip on top.
 //   Recommendations   businesses members recommend, by category; anyone can add
 //                     one, and its author (or league staff) can edit or delete it.
 //
 // URL: ?tab=recs&cat=plumber&q=joe
 // Data: users where directoryOptIn == true (directoryPhone, directoryOccupation,
-// directorySkills, linkedTeam, profilePhotoURL); businessRecommendations
+// directorySkills, directoryBirthday "MM-DD", linkedTeam, profilePhotoURL); businessRecommendations
 // (businessName, category, description, recommenderName, recommenderUid,
 // recommenderEmail, createdAt, updatedAt). Category values are fixed by the
 // Firestore rules.
@@ -51,6 +52,28 @@ function phoneText(p) {
   return n.length === 10 ? `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6)}` : String(p || '');
 }
 
+// Birthdays: stored as "MM-DD" (no year). Feb 29 counts as Feb 28 in other years.
+function bdayParts(s) {
+  const m = /^(\d{2})-(\d{2})$/.exec(s || '');
+  if (!m) return null;
+  const mo = +m[1], d = +m[2];
+  return mo >= 1 && mo <= 12 && d >= 1 && d <= 31 ? { mo, d } : null;
+}
+
+const bdayText = (b) => new Date(2024, b.mo - 1, b.d).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
+
+function nextBday(b, from) {
+  const at = (y) => { const t = new Date(y, b.mo - 1, b.d); return t.getMonth() === b.mo - 1 ? t : new Date(y, b.mo, 0); };
+  const t = at(from.getFullYear());
+  return t < from ? at(from.getFullYear() + 1) : t;
+}
+
+function daysUntil(b) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.round((nextBday(b, today) - today) / 86400000);
+}
+
 function syncUrl() {
   const u = new URL(location.href);
   ['tab', 'q', 'team', 'cat'].forEach((k) => u.searchParams.delete(k));
@@ -75,11 +98,23 @@ async function loadMembers() {
       phone: v.directoryPhone || '',
       occupation: v.directoryOccupation || '',
       skills: v.directorySkills || '',
+      bday: bdayParts(v.directoryBirthday),
       photo: v.profilePhotoURL || v.photoURL || '',
       team: v.linkedTeam || '',
       player: v.linkedPlayer || ''
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
+  S.members.forEach((m) => { m.bdayIn = m.bday ? daysUntil(m.bday) : null; m.bdayLabel = m.bday ? bdayText(m.bday) : ''; });
+}
+
+function bdayStrip() {
+  const soon = S.members.filter((m) => m.bdayIn !== null && m.bdayIn <= 7).sort((a, b) => a.bdayIn - b.bdayIn || a.name.localeCompare(b.name));
+  if (!soon.length) return '';
+  const when = (m) => m.bdayIn === 0 ? 'today'
+    : m.bdayIn === 1 ? 'tomorrow'
+    : new Date(Date.now() + m.bdayIn * 86400000).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+  return `<div class="aces-notice dr-bdays">${icon('party')}<div><strong>Birthdays this week:</strong> ${soon.map((m) =>
+    `<span class="dr-bday-item${m.bdayIn === 0 ? ' is-today' : ''}">${esc(m.name)} <small>(${esc(when(m))})</small></span>`).join(', ')}</div></div>`;
 }
 
 function memberCard(m) {
@@ -95,6 +130,7 @@ function memberCard(m) {
     <dl class="dr-facts">
       ${m.occupation ? `<div><dt>${icon('id-card')}<span class="u-sr-only">Occupation</span></dt><dd>${esc(m.occupation)}</dd></div>` : ''}
       ${m.skills ? `<div><dt>${icon('star')}<span class="u-sr-only">Skills</span></dt><dd>${esc(m.skills)}</dd></div>` : ''}
+      ${m.bday ? `<div><dt>${icon('party')}<span class="u-sr-only">Birthday</span></dt><dd>${esc(m.bdayLabel)}${m.bdayIn === 0 ? ' <span class="dr-bday-today">Today!</span>' : ''}</dd></div>` : ''}
     </dl>
     ${m.phone ? `<div class="dr-actions">
       <a class="aces-btn is-sm" href="tel:${esc(String(m.phone).replace(/[^\d+]/g, ''))}">${icon('smartphone')}${esc(phoneText(m.phone))}</a>
@@ -106,7 +142,7 @@ function memberCard(m) {
 function renderMembers() {
   const q = S.q.trim().toLowerCase();
   const list = S.members.filter((m) => (!S.team || m.team.toLowerCase() === S.team)
-    && (!q || [m.name, m.occupation, m.skills, m.team].some((x) => String(x).toLowerCase().includes(q))));
+    && (!q || [m.name, m.occupation, m.skills, m.team, m.bdayLabel].some((x) => String(x).toLowerCase().includes(q))));
   $('drCount').textContent = `${list.length} of ${S.members.length} member${S.members.length === 1 ? '' : 's'}`;
   $('drMembers').innerHTML = list.length ? list.map(memberCard).join('') : '<li class="aces-empty">No members match.</li>';
 }
@@ -118,8 +154,9 @@ function membersPanel() {
   $('drMembersTab').innerHTML = `
     <div class="aces-notice dr-me">${icon(listed ? 'check-circle' : 'info')}<div>${listed
       ? 'You\'re listed in the directory.'
-      : 'You\'re not in the directory yet. Add your phone, job and skills so other Aces can find you.'}
+      : 'You\'re not in the directory yet. Add your phone, job, skills and birthday so other Aces can find you.'}
       <a href="me.html#directory">${listed ? 'Edit your listing' : 'Add yourself'}</a></div></div>
+    ${bdayStrip()}
     <div class="dr-tools">
       <label class="dr-search">${icon('search')}<input class="aces-input" type="search" data-f="q" value="${esc(S.q)}" placeholder="Search names, jobs, skills" aria-label="Search members" autocomplete="off"></label>
       <span class="aces-select-wrap"><select class="aces-select" data-f="team" aria-label="Team"><option value="">All teams</option>${teams.map((t) => `<option value="${esc(t)}"${t === S.team ? ' selected' : ''}>${esc(t.charAt(0).toUpperCase() + t.slice(1))}</option>`).join('')}</select></span>
