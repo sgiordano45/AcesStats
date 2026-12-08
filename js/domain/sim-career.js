@@ -485,7 +485,7 @@ export function newBadges(c, ctx = {}) {
     'short-win': !!ctx.won && ctx.short > 0 && ctx.short < 9,
     mound: ctx.pitchedRuns != null && ctx.pitchedRuns <= 3,
     mascot: !!c.mascot,
-    dome: !!ctx.dome,
+    dome: !!ctx.dome || (c.seasons || []).some((x) => /dome/i.test(x.label || '')),
     'rated-80': Object.values(c.ratings || {}).some((v) => v >= 80)
   };
   return BADGES.filter((b) => checks[b.id] && !have.has(b.id));

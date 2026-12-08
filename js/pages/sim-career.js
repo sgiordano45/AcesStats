@@ -125,14 +125,15 @@ function saveBoardNow() {
 }
 
 /** Check for new badges; toast each one. ctx: after-game details (see newBadges). */
-function awardBadges(ctx = {}) {
+function awardBadges(ctx = {}, { quiet = false } = {}) {
   const c = C.career;
   if (!c) return [];
   const got = newBadges(c, ctx);
   if (!got.length) return [];
   const at = new Date().toISOString();
   c.badges = [...(c.badges || []), ...got.map((b) => ({ id: b.id, at }))];
-  got.forEach((b) => showToast(`Badge earned: ${b.name}`, 'success'));
+  if (quiet) showToast(`${got.length} badge${got.length === 1 ? '' : 's'} added for what you've already done this career.`, 'success');
+  else got.forEach((b) => showToast(`Badge earned: ${b.name}`, 'success'));
   return got;
 }
 
@@ -2228,7 +2229,16 @@ if (!user) {
       showToast('Your career player isn\'t on this season\'s rosters, so a new career is needed.', 'info');
       C.career = null;
     }
-    if (C.career) renderHub(); else renderSetup(profile);
+    if (C.career) {
+      // Catch up careers started before badges or the leaderboard existed: award what
+      // they've already earned (one toast), and make sure they're on the leaderboard.
+      if (awardBadges({}, { quiet: true }).length) save();
+      saveBoardNow();
+      renderHub();
+    } else {
+      if ((C.hof || []).length) saveBoardNow();
+      renderSetup(profile);
+    }
   }
   pageReady();
 }
