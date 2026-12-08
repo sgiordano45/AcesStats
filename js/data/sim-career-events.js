@@ -409,6 +409,26 @@ export const CAREER_EVENTS = [
   },
 
   {
+    id: 'aces-podcast',
+    phase: 'between',
+    weight: 1,
+    oncePerSeason: true,
+    title: 'The Aces Podcast',
+    text: 'The Aces Podcast wants you on as a guest this week. They record tonight, which is also when you were going to train.',
+    choices: [
+      { label: 'Agree to the guest spot', outcomes: [
+        { result: 'You go on for 90 minutes. 40 of them are about a sunflower seed bag. The guys play clips in the dugout all week. No training tonight, but the vibes are up.', effects: { skipTraining: 1, teamMood: 1 } },
+        { result: 'You break down your own swing like you\'re on MLB Network. Nobody asked, and everybody loved it. No training tonight, but the vibes are up.', effects: { skipTraining: 1, teamMood: 1 } },
+        { result: 'You give the whole team a shout-out by name, even the guy who never RSVPs. No training tonight, but the vibes are up.', effects: { skipTraining: 1, teamMood: 1 } }
+      ] },
+      { label: 'Decline', outcomes: [
+        { result: 'You pass. The host spends ten minutes of the episode wondering out loud why. The dugout heard it, and so did you.', effects: { mood: -1, teamMood: -1 } },
+        { result: 'You pass. They bring on a guy from another team instead, and he spends the hour roasting your team. You can\'t stop thinking about it.', effects: { mood: -1, teamMood: -1 } }
+      ] }
+    ]
+  },
+
+  {
     id: 'umps-threaten',
     phase: 'between',
     title: 'Ump Strike',
