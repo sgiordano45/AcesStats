@@ -1913,20 +1913,45 @@ function startDrill(k) {
 
 // Team bonding: messages pop into the group chat one at a time. Tap the good
 // vibes; let the drama scroll by.
+// {name} = a teammate, {ghost} = the teammate who's missed the most games,
+// {mascot} = your mascot, {opponent} = your next opponent. A line with `when` only
+// shows when it applies (you have a mascot, you're the captain).
 const CHAT_GOOD = [
   'Who\'s bringing the cooler Sunday?', 'Great game boys', 'Wings after?', 'That diving catch tho',
-  'See everyone at Senior Field', 'Happy birthday Mike!', 'Rain check, same time next week', 'Pick-up game Saturday, who\'s in?',
-  'Shoutout to the scorekeeper', 'Big win, first round\'s on me'
+  'See everyone at Senior Field', 'Happy birthday {name}!', 'Rain check, same time next week', 'Pick-up game Saturday, who\'s in?',
+  'Shoutout to the scorekeeper', 'Big win, first round\'s on me',
+  'I\'m grabbing donuts', 'I think {name} drank all my Courvoisier', 'Check out this cool glove'
 ];
 const CHAT_DRAMA = [
   'Actually the ump was right', 'Can we talk about the batting order', 'Reply-all: dues are late',
   'Who keeps leaving the bats out', 'Hot take incoming', 'Not to start anything but...',
-  'Re: re: re: the rainout', 'Per my last message'
+  'Re: re: re: the rainout', 'Per my last message',
+  'I think I\'m voting for the redraft', 'You should go into the FA draft',
+  { text: 'Who forgot {mascot}?', when: 'mascot' },
+  { text: 'Please RSVP for tomorrow', when: 'captain' },
+  'I should bat higher', '{ghost} showed up in his pickup', 'I picked {opponent} in the Pick\'em'
 ];
+
+/** Fill a group chat line's {names} from the career. */
+function chatLine(line) {
+  const c = C.career;
+  const nextGame = c.schedule.find((x) => !x.res);
+  const others = teamKeys().filter((k) => k !== c.team);
+  const opponent = capWords(nextGame?.opp || others[Math.floor(Math.random() * others.length)] || 'Silver');
+  return String(line.text || line)
+    .replace(/\{name\}/g, () => randomTeammate())
+    .replace(/\{ghost\}/g, () => leastSeenTeammate())
+    .replace(/\{mascot\}/g, () => MASCOTS[c.mascot]?.name || 'the mascot')
+    .replace(/\{opponent\}/g, opponent);
+}
+const chatOk = (line) => !line.when || (line.when === 'mascot' ? !!C.career.mascot : line.when === 'captain' ? !!C.career.captain : true);
 function drillVibes() {
   const N = 8;
   const SHOW_MS = drillLevel('vibes').showMs;   // messages go by faster when the vibes are already high
-  const deck = Array.from({ length: N }, () => (Math.random() < 0.55 ? { good: true, text: CHAT_GOOD[Math.floor(Math.random() * CHAT_GOOD.length)] } : { good: false, text: CHAT_DRAMA[Math.floor(Math.random() * CHAT_DRAMA.length)] }));
+  const good = CHAT_GOOD.filter(chatOk);
+  const drama = CHAT_DRAMA.filter(chatOk);
+  const pick = (list) => chatLine(list[Math.floor(Math.random() * list.length)]);
+  const deck = Array.from({ length: N }, () => (Math.random() < 0.55 ? { good: true, text: pick(good) } : { good: false, text: pick(drama) }));
   let i = -1;
   let right = 0;
   let tapped = false;
