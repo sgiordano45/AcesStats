@@ -20,7 +20,7 @@ import { initPage, pageReady } from '../core/app.js';
 import { loadSimPool } from '../data/sim.js';
 import { loadCareer, saveCareer, saveBoard, loadBoard } from '../data/sim-career.js';
 import { RATING_KEYS, RATING_ABBR, RATING_LABELS, positionTag, leagueSummary, reviveLeague, formatOf, bestOverall, BOSS } from '../domain/sim-ratings.js';
-import { runOffseason, pickExpansionTeam } from '../domain/sim-career-draft.js';
+import { runOffseason, pickExpansionTeam, OFFSEASON } from '../domain/sim-career-draft.js';
 import { CAREER_EVENTS } from '../data/sim-career-events.js';
 import {
   makeTeam, newGame, planPA, commitPA, autoPA, paOdds, simToEnd,
@@ -1509,10 +1509,23 @@ function doDraft() {
   const teams = Object.fromEntries(Object.entries(rosters).map(([k, ps]) => [k, ps.map(meNow)]));
   const known = new Set(c.lastStandings || []);
   const standings = [...Object.keys(teams).filter((k) => !known.has(k)), ...(c.lastStandings || []).filter((k) => teams[k])];
+  // Real players who left in earlier offseasons: { id: offseasons away }. Each might come back.
+  lg.away ||= {};
+  const away = Object.keys(lg.away).map((id) => C.byId.get(id)).filter(Boolean);
   const res = runOffseason({
     teams, standings, careerId: c.playerId, careerDeclared: !!o.declared, redraft: !!o.redraft,
-    stripTopPick: o.stripTopPick, expansion: o.expansion ? (o.expansionName || true) : null, year: c.year * 2 + (stop().key === 'long' ? 1 : 0)
+    stripTopPick: o.stripTopPick, expansion: o.expansion ? (o.expansionName || true) : null, year: c.year * 2 + (stop().key === 'long' ? 1 : 0),
+    away
   });
+  // Who's away now: back ones leave the list; everyone else gets another offseason older, and
+  // after OFFSEASON.comeback.maxAway he's gone for good. This year's departures (real players only) join it.
+  const backIds = new Set(res.returned.map((p) => p.id));
+  for (const id of Object.keys(lg.away)) {
+    if (backIds.has(id) || !C.byId.has(id)) { delete lg.away[id]; continue; }
+    lg.away[id] += 1;
+    if (lg.away[id] >= OFFSEASON.comeback.maxAway) delete lg.away[id];
+  }
+  for (const { p } of res.retired) if (C.byId.has(p.id)) lg.away[p.id] = 0;
   // Save the new rosters (lowercase team keys) and any players who aren't in the pool.
   const rostersOut = {};
   for (const [k, ps] of Object.entries(res.teams)) {
@@ -1530,7 +1543,8 @@ function doDraft() {
     expansion: res.expansion?.name || null,
     retired: res.retired.map(({ team, p }) => ({ name: p.name, team })),
     fa: res.faEntrants.map(({ team, p }) => ({ name: p.name, team, me: p.id === c.playerId })),
-    picks: res.picks.map((x) => ({ no: x.no, round: x.round, team: x.team.toLowerCase(), name: x.player.name, rookie: !!x.player.rookie, from: x.from ? String(x.from).toLowerCase() : null, me: x.player.id === c.playerId })),
+    back: res.returned.map((p) => p.name),
+    picks: res.picks.map((x) => ({ no: x.no, round: x.round, team: x.team.toLowerCase(), name: x.player.name, rookie: !!x.player.rookie, back: !!x.player.returning, from: x.from ? String(x.from).toLowerCase() : null, me: x.player.id === c.playerId })),
     myPick: res.careerPick ? res.careerPick.no : null,
     moved,
     team: c.team
@@ -1557,9 +1571,10 @@ function offseasonCard(c) {
     ${you}
     ${r.expansion ? `<p>${swatch(r.expansion)}<strong>${esc(r.expansion)}</strong> join the league and build their roster first.</p>` : ''}
     ${r.retired.length ? `<p class="cr-muted cr-small"><strong>Not coming back (${r.retired.length}):</strong> ${r.retired.map((x) => esc(x.name)).join(', ')}</p>` : ''}
+    ${r.back?.length ? `<p class="cr-muted cr-small"><strong>Back in the league (${r.back.length}):</strong> ${r.back.map((x) => esc(x)).join(', ')}</p>` : ''}
     ${!r.redraft && r.fa.length ? `<p class="cr-muted cr-small"><strong>In the FA pool:</strong> ${r.fa.map((x) => `${esc(x.name)}${x.me ? ' (you)' : ''} from ${esc(capWords(x.team))}`).join(', ')}, plus ${r.picks.filter((x) => x.rookie).length} new players</p>` : ''}
     <h3 class="cr-h3">Picks</h3>
-    <ol class="cr-results cr-picks">${picks.map((x) => `<li class="${x.me ? 'is-me' : ''}"><span>#${x.no} ${swatch(x.team)}${esc(capWords(x.team))}</span><span>${esc(x.name)}${x.me ? ' (you)' : ''}</span><span class="cr-muted">${x.rookie ? 'New to the league' : x.from ? `from ${esc(capWords(x.from))}` : ''}</span></li>`).join('')}</ol>
+    <ol class="cr-results cr-picks">${picks.map((x) => `<li class="${x.me ? 'is-me' : ''}"><span>#${x.no} ${swatch(x.team)}${esc(capWords(x.team))}</span><span>${esc(x.name)}${x.me ? ' (you)' : ''}</span><span class="cr-muted">${x.rookie ? 'New to the league' : x.back ? 'Back in the league' : x.from ? `from ${esc(capWords(x.from))}` : ''}</span></li>`).join('')}</ol>
     ${r.picks.length > picks.length ? `<p class="cr-muted cr-small">...and ${r.picks.length - picks.length} more picks.</p>` : ''}
     <button type="button" class="aces-btn is-primary cr-wide" id="crNextSeason">Start the ${esc(nextSeason.label)} season</button>
   </section>`;

@@ -11,8 +11,10 @@
 import { simPosition, bestOverall, SCALE, DEFAULTS } from './sim-ratings.js';
 
 export const OFFSEASON = Object.freeze({
-  departures: { min: 5, max: 10 }, // players league-wide who don't come back (leans toward lower-rated guys);
-                                   // the same number of rookies enter, so roster sizes hold
+  departures: { min: 3, max: 4 },  // players league-wide who don't come back (leans toward lower-rated guys);
+                                   // returning players and rookies fill their spots, so roster sizes hold
+  comeback: { chance: 0.2, maxAway: 3 }, // a real player who left: 20% each offseason he's back in the
+                                   // FA draft, for up to 3 offseasons; after that he's gone for good
   faEntrants: { min: 1, max: 2 },  // CPU veterans who enter the FA draft
   expansion: {
     faEntrants: { min: 3, max: 5 } // in an expansion year, more veterans jump into the FA draft
@@ -119,6 +121,13 @@ export function chooseFaEntrants(teams, { random = Math.random, keep = [], min =
   return out;
 }
 
+/** Real players who left, back in the FA draft (each one rolls OFFSEASON.comeback.chance), at most `room` of them. */
+export function chooseReturners(away = [], room = Infinity, { random = Math.random } = {}) {
+  const back = away.filter(() => random() < OFFSEASON.comeback.chance);
+  for (let i = back.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [back[i], back[j]] = [back[j], back[i]]; }
+  return back.slice(0, Math.max(0, room));
+}
+
 // ---------------------------------------------------------------------------
 // Rookies
 // ---------------------------------------------------------------------------
@@ -211,9 +220,10 @@ export function runDraft({ teams, pool, order, targets, snake = false, random = 
  * @param {boolean|string} [args.expansion]  true = a random team from EXPANSION_TEAMS joins
  *                                     (or pass a name); it picks first each round
  * @param {number}  [args.year]        career season number, for rookie ids
- * @returns {{ teams, picks, retired, faEntrants, rookies, careerTeam, careerPick, redraft }}
+ * @param {object[]} [args.away]       real players who left in earlier offseasons (could come back)
+ * @returns {{ teams, picks, retired, faEntrants, returned, rookies, careerTeam, careerPick, redraft }}
  */
-export function runOffseason({ teams, standings, careerId, careerDeclared = false, redraft = false, stripTopPick = null, expansion = null, year = 1, random = Math.random }) {
+export function runOffseason({ teams, standings, careerId, careerDeclared = false, redraft = false, stripTopPick = null, expansion = null, year = 1, away = [], random = Math.random }) {
   const order = draftOrder(standings, { stripTopPick });
   const targets = Object.fromEntries(Object.entries(teams).map(([t, ps]) => [t, ps.length]));
   const keep = [careerId];
@@ -259,6 +269,10 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
     pool = faEntrants.map(({ team, p }) => ({ player: p, from: team }));
   }
   const openSpots = Object.entries(targets).reduce((n, [t, size]) => n + Math.max(0, size - working[t].length), 0);
+  // Guys who left a season or two ago, back before any rookies (never more than the open spots).
+  const onRosters = new Set(allPlayers(working).map(({ p }) => p.id));
+  const returned = chooseReturners(away.filter((p) => p && !onRosters.has(p.id) && !pool.some((x) => x.player.id === p.id)), openSpots - pool.length, { random });
+  returned.forEach((p) => { pool.push({ player: { ...p, returning: true }, from: null }); taken.add(p.name); });
   const rookies = makeRookies(Math.max(0, openSpots - pool.length), { random, year, taken });
   rookies.forEach((r) => pool.push({ player: r, from: null }));
 
@@ -272,6 +286,7 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
     unsigned: result.unsigned,
     retired,
     faEntrants,
+    returned,
     rookies,
     careerTeam,
     careerPick,
