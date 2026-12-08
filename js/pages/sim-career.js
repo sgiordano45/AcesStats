@@ -176,7 +176,8 @@ function statusChips(c) {
 }
 
 function skillPool(c) {
-  const pools = Object.values(DRILLS).map((d) => d.stat).filter((k) => RATING_ABBR[k] && c.skillPts?.[k]);
+  // One pool per skill (cage work and batting eye both feed Contact).
+  const pools = [...new Set(Object.values(DRILLS).map((d) => d.stat))].filter((k) => RATING_ABBR[k] && c.skillPts?.[k]);
   if (!pools.length) return '';
   return `<p class="cr-pools">Drill points: ${pools.map((k) => `<span class="cr-chip">${esc(RATING_ABBR[k])} ${c.skillPts[k]}</span>`).join(' ')}</p>`;
 }
