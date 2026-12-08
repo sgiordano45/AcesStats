@@ -1024,25 +1024,29 @@ const CRUNCH = Object.freeze({
   begBase: 0.35,       // group chat: chance someone comes after all
   moveBase: 0.45,      // the other captain agrees to move it
   subAtField: 0.85,    // a sub who's already at the field says yes
-  subAway: 0.45        // one who'd have to drive over
+  subAway: 0.45,       // one who'd have to drive over
+  floor: 0.5,          // the least likely guy still shows half the time (part-timers, late adds)
+  guilt: 0.15          // the game after a forfeit: everyone a bit likelier to show, and nobody bails
 });
 
-/** Who shows up tonight (you always do). Good vibes help; then maybe a last-minute bail or two. */
-function rollAttendance() {
+/** Who shows up tonight (you always do). Good vibes help; then maybe a last-minute bail or two.
+ *  guilt: the game after a forfeit, nobody wants to be the reason it happens twice. */
+function rollAttendance(guilt = false) {
   const c = C.career;
   const roster = rosterOf(c.team);
   const v = c.vibes || 0;
   const most = Math.max(1, ...roster.map((p) => p.line?.g || 0));
-  const chance = (p) => Math.min(0.97, Math.max(0.15, Math.min(0.95, Math.max(0.25, (p.line?.g || 0) / most)) + 0.04 * v));
+  const bump = guilt ? CRUNCH.guilt : 0;
+  const chance = (p) => Math.min(0.97, Math.max(0.15, Math.min(0.95, Math.max(CRUNCH.floor, (p.line?.g || 0) / most)) + 0.04 * v + bump));
   const here = new Set(roster.filter((p) => p.id === c.playerId || Math.random() < chance(p)).map((p) => p.id));
   if (c.pitchNext && c.pitchOut) here.delete(c.pitchOut);   // stuck at work (no-pitcher card)
   const away = new Set(c.pitchNext && c.pitchOut ? [c.pitchOut] : []);
   const rest = roster.filter((p) => !here.has(p.id) && !away.has(p.id)).sort((a, b) => chance(b) - chance(a));
   // Short? Call guys in, likeliest first; not everyone picks up.
-  const pCall = Math.min(0.9, Math.max(0.3, CRUNCH.callIn + 0.1 * v));
+  const pCall = Math.min(0.9, Math.max(0.3, CRUNCH.callIn + 0.1 * v + bump));
   while (here.size < Math.min(8, roster.length) && rest.length) { const p = rest.shift(); if (Math.random() < pCall) here.add(p.id); }
   const pBail = Math.min(0.4, Math.max(0.05, CRUNCH.bail - 0.07 * v));
-  let bails = Math.random() < pBail ? (Math.random() < pBail / 2 ? 2 : 1) : 0;
+  let bails = !guilt && Math.random() < pBail ? (Math.random() < pBail / 2 ? 2 : 1) : 0;
   const others = [...here].filter((id) => id !== c.playerId);
   while (bails > 0 && others.length) { here.delete(others.splice(Math.floor(Math.random() * others.length), 1)[0]); bails -= 1; }
   return roster.filter((p) => here.has(p.id)).map((p) => p.id);
@@ -1102,9 +1106,16 @@ function preGame(spec) {
       return;
     }
   }
-  const ids = rollAttendance();
-  if (ids.length >= 9) { beginGame(spec, { ids }); return; }
-  c.pregame = { spec, ids, begged: false, moveTried: false, subTried: [], sub: null, candidates: null, log: [] };
+  const guilt = !!c.guiltNext;
+  c.guiltNext = false;
+  const ids = rollAttendance(guilt);
+  if (ids.length >= 9) {
+    if (guilt) showToast('After last game\'s forfeit, everybody showed up. Nobody wanted to be the reason it happened twice.', 'info');
+    beginGame(spec, { ids });
+    return;
+  }
+  c.pregame = { spec, ids, begged: false, moveTried: false, subTried: [], sub: null, candidates: null,
+    log: guilt ? ['Even after last game\'s forfeit. Unbelievable.'] : [] };
   save();
   renderHub();
 }
@@ -1267,6 +1278,7 @@ async function forfeitGame(lead = '') {
   c.vibes = Math.max(-2, (c.vibes || 0) - down);
   c.vibesClock = 0;
   c.mood = Math.max(-2, (c.mood || 0) - 1);
+  c.guiltNext = true;   // next game, guys feel bad and show up
   if (spec.playoff) {
     const pl = c.playoffs;
     const meFirst = spec.playoff.t1 === c.team;
