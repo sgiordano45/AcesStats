@@ -31,7 +31,7 @@ import {
   CALENDAR, calendarStop, calendarOf, DOME_AFTER_SEASONS, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, isPitcher, NON_PITCHER_START, effectiveRatings, afterGame,
-  EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
+  vibesChange, EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
   CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward,
   BADGES, newBadges, INJURY_ODDS, INJURIES, injuryOf, hurtTemps, hofEntry, boardEntry, eyeScore
 } from '../domain/sim-career.js';
@@ -169,6 +169,7 @@ function statusChips(c) {
     chips.push(`<span class="cr-chip ${t.amount > 0 ? 'is-up' : 'is-down'}">${t.injury ? `${esc(injuryOf(t.injury).name)}: ` : ''}${esc(TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat)} ${t.amount > 0 ? '+' : ''}${t.amount} · ${t.games} game${t.games === 1 ? '' : 's'}</span>`);
   }
   if (c.captain) chips.push('<span class="cr-chip">Captain</span>');
+  if (c.board) chips.push('<span class="cr-chip" title="Team vibes from cards count double">Board member</span>');
   if (c.lateNext) chips.push('<span class="cr-chip is-down">Late to the next game</span>');
   if (c.sitNext) chips.push(`<span class="cr-chip is-down">Sitting out the next game (${esc(injuryOf(c.injury).name.toLowerCase())})</span>`);
   return chips.length ? `<div class="cr-chips">${chips.join('')}</div>` : '';
@@ -913,9 +914,10 @@ function finishGame() {
     if (us > them) c.record.w += 1; else if (us < them) c.record.l += 1; else c.record.t += 1;
   }
   if (g.career.short && g.career.short < 9 && won) {
-    c.vibes = Math.min(2, (c.vibes || 0) + 1);
+    const up = vibesChange(c, 1);
+    c.vibes = Math.min(2, (c.vibes || 0) + up);
     c.vibesClock = 0;
-    poNote = [poNote, `Won with only ${g.career.short}${g.career.sub ? ` (and ${g.career.sub} subbing)` : ''}. Team vibes +1.`].filter(Boolean).join(' ');
+    poNote = [poNote, `Won with only ${g.career.short}${g.career.sub ? ` (and ${g.career.sub} subbing)` : ''}. Team vibes +${up}.`].filter(Boolean).join(' ');
   }
   if (!sat) {
     c.season = addLine(c.season, box);
@@ -1229,7 +1231,8 @@ async function forfeitGame(lead = '') {
   const c = C.career;
   const { spec } = c.pregame;
   c.pregame = null;
-  c.vibes = Math.max(-2, (c.vibes || 0) - 1);
+  const down = vibesChange(c, 1);
+  c.vibes = Math.max(-2, (c.vibes || 0) - down);
   c.vibesClock = 0;
   c.mood = Math.max(-2, (c.mood || 0) - 1);
   if (spec.playoff) {
@@ -1243,7 +1246,7 @@ async function forfeitGame(lead = '') {
     c.record.l += 1;
   }
   afterGame(c);
-  showToast(`${lead ? `${lead} ` : ''}Forfeit loss. Team vibes -1, mood -1.`, 'info');
+  showToast(`${lead ? `${lead} ` : ''}Forfeit loss. Team vibes -${down}, mood -1.`, 'info');
   await save();
   renderHub();
 }
@@ -1581,7 +1584,10 @@ function effectsText(eff = {}, inGame = false, vars = {}) {
   const out = [];
   if (eff.points) out.push(`${eff.points > 0 ? '+' : ''}${eff.points} point${Math.abs(eff.points) === 1 ? '' : 's'}`);
   if (eff.mood) out.push(`Mood ${eff.mood > 0 ? '+' : ''}${eff.mood}`);
-  if (eff.teamMood) out.push(`Team vibes ${eff.teamMood > 0 ? '+' : ''}${eff.teamMood}`);
+  if (eff.teamMood) {
+    const n = vibesChange(C.career, eff.teamMood);
+    out.push(`Team vibes ${n > 0 ? '+' : ''}${n}${C.career?.board ? ' (board member)' : ''}`);
+  }
   for (const t of (inGame && eff.teammateTemp) || []) out.push(`${vars.teammate || 'Teammate'}: ${RATING_LABELS[t.stat] || t.stat} +${t.amount} this game`);
   for (const t of eff.temp || []) {
     const name = TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat;
@@ -1742,7 +1748,7 @@ function runSpecial(name, { game = null, ctx = {}, vars = {} } = {}) {
     }
     case 'boardMember':
       c.board = true;
-      return 'You\'re on the board now.';
+      return 'You\'re on the board now. Team vibes from cards hit you twice as hard, good and bad.';
     case 'addExpansionTeam':
       o.expansion = vars.expansion || o.expansionName || true;
       return `${vars.expansion || 'The new team'} will build its roster in this offseason's draft.`;

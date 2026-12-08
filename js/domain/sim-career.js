@@ -245,6 +245,10 @@ export const NON_PITCHER_START = 30;   // where Pitching starts in a career for 
 
 export const clampMood = (m) => clamp(Math.round(m), -2, 2);
 
+// Board members feel the clubhouse more: team vibes changes from cards count double.
+export const BOARD_VIBES_MULT = 2;
+export const vibesChange = (c, n) => n * (c?.board ? BOARD_VIBES_MULT : 1);
+
 /** Ratings with this game's boosts applied (timing boosts are returned apart). */
 export function effectiveRatings(ratings, temps = []) {
   const out = { ...ratings };
@@ -381,7 +385,7 @@ export function applyEffects(c, eff = {}, { inGame = false } = {}) {
   const nowTemps = [];
   if (eff.points) c.points = Math.max(0, (c.points || 0) + eff.points);
   if (eff.mood) c.mood = clampMood((c.mood || 0) + eff.mood);
-  if (eff.teamMood) { c.vibes = clampMood((c.vibes || 0) + eff.teamMood); c.vibesClock = 0; }
+  if (eff.teamMood) { c.vibes = clampMood((c.vibes || 0) + vibesChange(c, eff.teamMood)); c.vibesClock = 0; }
   for (const t of eff.temp || []) {
     if (t.games === 0) { if (inGame) nowTemps.push(t); }
     else c.temps = [...(c.temps || []), { ...t }];

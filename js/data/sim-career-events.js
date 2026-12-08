@@ -33,6 +33,7 @@
 //   points: n                          training points (+/-)
 //   mood: n                            mood delta; mood runs -2..+2 and widens/narrows the timing window
 //   teamMood: n                        team vibes delta (-2..+2): your teammates hit a little better or worse
+//                                      (doubled for board members: they feel every swing in the clubhouse)
 //   teammateTemp: [{ stat, amount }]   in-game: a boost for the teammate the card is about, rest of this game
 //   temp: [{ stat, amount, games }]    temporary change for the next N games (games: 0 = rest of this game)
 //                                      contact/power/speed/range/arm/pitch are 20-80 ratings (use ~3-5);
@@ -107,7 +108,7 @@ export const CAREER_EVENTS = [
     title: 'The Board Is Formed',
     text: 'The league now has an official Board of Directors. There are bylaws. There may be minutes.',
     choices: [
-      { label: 'Run for a seat', result: 'You win a seat. Meetings eat into your cage time, but you get a say in everything.', effects: { skipTraining: 2, points: 1, special: 'boardMember' } },
+      { label: 'Run for a seat', result: 'You win a seat. Meetings eat into your cage time, but you get a say in everything. From now on, everything that happens to the team hits you harder.', effects: { skipTraining: 2, points: 1, special: 'boardMember' } },
       { label: 'Let someone else handle it', result: 'You will complain about their decisions instead, as is tradition.', effects: { mood: 1 } }
     ]
   },
@@ -146,7 +147,7 @@ export const CAREER_EVENTS = [
     title: 'Offseason Pickup Game',
     text: 'Somebody organized a pickup game in the offseason. In this weather. The RSVPs are mostly Maybe.',
     choices: [
-      { label: 'Show up', result: 'Rusty, but you get real reps.', effects: { points: 2, temp: [{ stat: 'timing', amount: 1, games: 2 }] } },
+      { label: 'Show up', result: 'Rusty, but you get real reps, and the guys who came appreciate it.', effects: { points: 2, teamMood: 1, temp: [{ stat: 'timing', amount: 1, games: 2 }] } },
       { label: 'Stay on the couch', result: 'Somewhere, the Sofa Kings nod in approval.', effects: { mood: 1, setFlag: 'stayedOnCouch' } }
     ]
   },
@@ -187,7 +188,7 @@ export const CAREER_EVENTS = [
     text: 'Your best teammate just left to form a super team with a bunch of other studs. The group chat is in shambles.',
     choices: [
       { label: 'Wish him well', result: 'Classy. Your team is weaker, but your conscience is clean.', effects: { mood: 1, special: 'superTeam' } },
-      { label: 'Take it personally', result: 'Revenge game energy every time you see them.', effects: { mood: -1, special: 'superTeamRevenge' } }
+      { label: 'Take it personally', result: 'Revenge game energy every time you see them. The dugout rallies around it.', effects: { mood: -1, teamMood: 1, special: 'superTeamRevenge' } }
     ]
   },
 
@@ -229,8 +230,8 @@ export const CAREER_EVENTS = [
         when: { teamFinish: 'last' },
         text: '{team} finished dead last, and the league chat has noticed some suspicious lineups down the stretch. You are being accused of tanking for the #1 pick.',
         choices: [
-          { label: 'Deny everything', result: 'The board opens an investigation. Fingers crossed.', effects: { mood: -1, special: 'tankingProbe' } },
-          { label: 'Admit it was strategy', result: 'Points for honesty. The board strips your #1 pick anyway.', effects: { mood: 1, points: 1, special: 'stripTopPick' } }
+          { label: 'Deny everything', result: 'The board opens an investigation. Fingers crossed. The dugout circles the wagons.', effects: { mood: -1, teamMood: 1, special: 'tankingProbe' } },
+          { label: 'Admit it was strategy', result: 'Points for honesty. The board strips your #1 pick anyway, and your teammates are not thrilled you said it out loud.', effects: { mood: 1, points: 1, teamMood: -1, special: 'stripTopPick' } }
         ]
       },
       {
@@ -362,7 +363,7 @@ export const CAREER_EVENTS = [
     title: 'Captain Now?',
     text: 'Surprise: you have been named captain. Nobody asked you. You have a lineup card now.',
     choices: [
-      { label: 'Accept the C', result: 'You can set your own spot in the batting order. With great power comes great texting.', effects: { mood: 1, special: 'captain' } },
+      { label: 'Accept the C', result: 'You can set your own spot in the batting order. With great power comes great texting. The guys are glad it\'s you.', effects: { mood: 1, teamMood: 1, special: 'captain' } },
       { label: 'Pass', result: 'You dodge the responsibility. And the texting.', effects: { points: 1 } }
     ]
   },
@@ -373,8 +374,8 @@ export const CAREER_EVENTS = [
     title: 'Who Is That Guy?',
     text: 'Turns out the team you just played had an illegal player on the field. He was very good.',
     choices: [
-      { label: 'File a protest', result: 'The board rules in your favor. Forfeit win!', effects: { special: 'forfeitWin' } },
-      { label: 'Let it slide', result: 'Sportsmanship. Your teammates are furious, but you sleep well.', effects: { mood: 1, points: 1 } }
+      { label: 'File a protest', result: 'The board rules in your favor. Forfeit win! The dugout feels vindicated.', effects: { teamMood: 1, special: 'forfeitWin' } },
+      { label: 'Let it slide', result: 'Sportsmanship. Your teammates are furious, but you sleep well.', effects: { mood: 1, points: 1, teamMood: -1 } }
     ]
   },
 
@@ -385,7 +386,7 @@ export const CAREER_EVENTS = [
     title: 'Drama in the League Chat',
     text: 'The league chat is on fire over a disputed call from three weeks ago.',
     choices: [
-      { label: 'Weigh in', result: 'You make some valid points. Nobody changes their mind.', effects: { mood: -1, skipTraining: 1 } },
+      { label: 'Weigh in', result: 'You make some valid points. Nobody changes their mind, and now half your own dugout is mad at the other half.', effects: { mood: -1, skipTraining: 1, teamMood: -1 } },
       { label: 'Mute the chat', result: 'Peace. Focus. You lock in for the next game.', effects: { temp: [{ stat: 'timing', amount: 1, games: 1 }] } }
     ]
   },
@@ -403,7 +404,7 @@ export const CAREER_EVENTS = [
         { result: 'Two guys made a bet on a game that involved neither of them. There were terms. There were witnesses. You lose an evening.', effects: { skipTraining: 1 } },
         { result: 'All 500 were one guy asking if anyone had the Dick\'s Sporting Goods 20% off coupon. Nobody did. You lose an evening.', effects: { skipTraining: 1 } }
       ] },
-      { label: 'Mark all as read', result: 'Bold. One of those messages moved the game time. You show up in the 2nd inning.', effects: { mood: 1, special: 'missFirstAtBat' } }
+      { label: 'Mark all as read', result: 'Bold. One of those messages moved the game time. You show up in the 2nd inning, and the guys let you hear about it.', effects: { mood: 1, teamMood: -1, special: 'missFirstAtBat' } }
     ]
   },
 
@@ -414,7 +415,7 @@ export const CAREER_EVENTS = [
     text: 'The umps are threatening to stop showing up. Something about "the attitude of certain players."',
     choices: [
       { label: 'Apologize on behalf of everyone', result: 'They are back. You are now on their good side.', effects: { mood: 1, special: 'umpFavor' } },
-      { label: 'Say they missed some calls anyway', result: 'They show up. They remember your name.', effects: { special: 'umpGrudge' } }
+      { label: 'Say they missed some calls anyway', result: 'They show up. They remember your name. The dugout loves you for it.', effects: { teamMood: 1, special: 'umpGrudge' } }
     ]
   },
 
@@ -505,8 +506,8 @@ export const CAREER_EVENTS = [
     title: 'Aces Take Care of Their Own',
     text: 'A leaguemate went down with a serious injury. Within a day, every team in the league is pitching in to help him and his family.',
     choices: [
-      { label: 'Chip in', result: 'Rivalries are paused. This is what the league is about.', effects: { mood: 2 } },
-      { label: 'Bring dinner over', result: 'Rivalries are paused. This is what the league is about.', effects: { mood: 2 } }
+      { label: 'Chip in', result: 'Rivalries are paused. This is what the league is about.', effects: { mood: 2, teamMood: 1 } },
+      { label: 'Bring dinner over', result: 'Rivalries are paused. This is what the league is about.', effects: { mood: 2, teamMood: 1 } }
     ]
   },
 
@@ -551,7 +552,7 @@ export const CAREER_EVENTS = [
     title: 'Is That... the Ice Cream Truck?',
     text: 'The ice cream truck just pulled up behind the backstop. It is playing the song.',
     choices: [
-      { label: 'Grab a cone between innings', result: 'Delicious. Your focus is shot.', effects: { mood: 1, temp: [{ stat: 'timing', amount: -2, games: 0 }] } },
+      { label: 'Grab a cone between innings', result: 'You buy a round for the whole dugout. Delicious. Your focus is shot, but the guys love you.', effects: { mood: 1, teamMood: 1, temp: [{ stat: 'timing', amount: -2, games: 0 }] } },
       { label: 'Stay locked in', result: 'You have discipline. You also have regrets.', effects: { points: 1 } }
     ]
   },
@@ -587,8 +588,8 @@ export const CAREER_EVENTS = [
       { kinds: ['GO', 'FC', 'DP'], text: '{teammate} was called out on a bang-bang play at the bag. Safe by a mile, according to him. The ump has heard enough. He has been ejected.' }
     ],
     choices: [
-      { label: 'Pull him back to the dugout', result: 'Cooler heads prevail. You are down a bat for the rest of the game.', effects: { points: 1, special: 'ejectTeammate' } },
-      { label: 'Get in the ump\'s face too', result: 'Now you are both tossed. Worth it? The dugout thinks so.', effects: { mood: 1, special: 'ejectBoth' } }
+      { label: 'Pull him back to the dugout', result: 'Cooler heads prevail. You are down a bat for the rest of the game, and he thinks you should have had his back.', effects: { points: 1, teamMood: -1, special: 'ejectTeammate' } },
+      { label: 'Get in the ump\'s face too', result: 'Now you are both tossed. Worth it? The dugout thinks so.', effects: { mood: 1, teamMood: 1, special: 'ejectBoth' } }
     ]
   },
 
@@ -605,7 +606,7 @@ export const CAREER_EVENTS = [
     ],
     choices: [
       { label: 'Walk away', result: 'You bite your tongue. It stings for an inning.', effects: { mood: -1 } },
-      { label: 'Let him have it', result: 'You are ejected. Your speech will be quoted in the group chat for years.', effects: { mood: 1, special: 'ejectSelf' } }
+      { label: 'Let him have it', result: 'You are ejected. Your speech will be quoted in the group chat for years, and the dugout is fired up.', effects: { mood: 1, teamMood: 1, special: 'ejectSelf' } }
     ]
   },
 
@@ -618,7 +619,7 @@ export const CAREER_EVENTS = [
     text: 'A ball rolls right under the giant branch lying in the outfield. Nothing you could do.',
     special: 'autoErrorOF',
     choices: [
-      { label: 'Drag it off the field between innings', result: 'Hero. Nobody else was going to do it.', effects: { points: 1 } },
+      { label: 'Drag it off the field between innings', result: 'Hero. Nobody else was going to do it, and the whole dugout noticed.', effects: { points: 1, teamMood: 1 } },
       { label: 'Blame the branch in the group chat', outcomes: [
         { result: 'You post the photo. It is basically a tree. The chat agrees: nobody was catching that. The branch has a nickname now.', effects: { mood: 1 } },
         { result: 'You post the photo. It is a twig. Maybe a stick. Someone circles it in red. The chat has a field day, and the screenshot gets pinned.', effects: { mood: -1 } }

@@ -280,7 +280,7 @@ export const HELP_SECTIONS = [
     "id": "career-mood-vibes",
     "title": "Mood and team vibes",
     "keywords": "mood team vibes morale boost chips timing window teammates drift",
-    "body": "<p>Two meters show as chips on your career page, each from -2 to +2:</p><ul><li><strong>Mood</strong> is yours. A good mood widens your hit window and a bad one narrows it. It drifts one step back toward even after each game.</li><li><strong>Team vibes</strong> is the clubhouse. Each step moves your teammates' Contact and Power up or down by 2, and it affects who shows up to games. It eases one step back toward even every 3 games.</li></ul><p>Event cards and short-term boosts (like Power +5 for 3 games) also show as chips, with how many games they last.</p>"
+    "body": "<p>Two meters show as chips on your career page, each from -2 to +2:</p><ul><li><strong>Mood</strong> is yours. A good mood widens your hit window and a bad one narrows it. It drifts one step back toward even after each game.</li><li><strong>Team vibes</strong> is the clubhouse. Each step moves your teammates' Contact and Power up or down by 2, and it affects who shows up to games. It eases one step back toward even every 3 games. Board members feel it more: team vibes changes from event cards and short-handed games count double for them, good and bad.</li></ul><p>Event cards and short-term boosts (like Power +5 for 3 games) also show as chips, with how many games they last.</p>"
    },
    {
     "id": "career-events",
