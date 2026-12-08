@@ -31,7 +31,7 @@ import {
   CALENDAR, calendarStop, calendarOf, DOME_AFTER_SEASONS, COUNT, TIMING, swingWindowMs, rollPitch, judgeSwing, contactOdds,
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, isPitcher, NON_PITCHER_START, effectiveRatings, afterGame,
-  vibesChange, EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
+  vibesChange, UMP_CALLS, EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
   CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward,
   BADGES, newBadges, INJURY_ODDS, INJURIES, injuryOf, hurtTemps, hofEntry, boardEntry, eyeScore
 } from '../domain/sim-career.js';
@@ -690,7 +690,10 @@ function recentPlays(g) {
 // Pitch picture: release point to the plate, in SVG units.
 const REL = { x: 36, y: 112 };
 const PLATE = { x: 286, y: 128 };
-const LAND = { plate: { x: 286, y: 128 }, short: { x: 256, y: 128 }, long: { x: 314, y: 128 }, wide: { x: 286, y: 146 } };
+const LAND = { plate: { x: 286, y: 128 }, short: { x: 256, y: 128 }, long: { x: 314, y: 128 }, wide: { x: 286, y: 146 }, flat: { x: 284, y: 128 }, illegal: { x: 288, y: 128 } };
+// Arc height (the curve's control point): flat barely rises, illegal goes way up and out of view.
+const ARC_Y = { flat: 62, illegal: -320 };
+const UMP_IMG = 'assets/sim/umpire-sm.png';
 
 function renderAtBat(message = '') {
   const g = G();
@@ -718,12 +721,12 @@ function renderAtBat(message = '') {
         <span class="cr-count" aria-live="polite">${c.ab.balls}-${c.ab.strikes}</span>
       </div>
       <p class="cr-muted cr-small">${basesText(g)} · Today: ${esc(todayLine(box) || '0 for 0')}</p>
-      <svg class="cr-pitch" id="crPitch" viewBox="0 0 330 160" role="img" aria-label="The pitch">
+      <div class="cr-pitch-wrap"><div class="cr-ump" id="crUmp" hidden aria-live="polite"><img src="${UMP_IMG}" alt="The ump"><span class="cr-ump-say" id="crUmpSay"></span></div><svg class="cr-pitch" id="crPitch" viewBox="0 0 330 160" role="img" aria-label="The pitch">
         <rect x="270" y="122" width="32" height="12" rx="2" class="cr-mat"/>
         <circle id="crShadow" cx="0" cy="0" r="6" class="cr-shadow" visibility="hidden"/>
         <circle id="crBall" cx="${REL.x}" cy="${REL.y}" r="6" class="cr-ball"/>
         <text x="286" y="154" text-anchor="middle" class="cr-svgtext">plate</text>
-      </svg>
+      </svg></div>
       <div class="cr-meter" aria-hidden="true">
         <div class="cr-win" style="left:${winL}%;width:${winW}%"></div>
         <div class="cr-barrel" style="left:${winL + (winW - barW) / 2}%;width:${barW}%"></div>
@@ -791,7 +794,7 @@ function drawPitch(ms) {
   let y;
   if (t <= 1) {
     const cx = (REL.x + pc.to.x) / 2;
-    const cy = -70;
+    const cy = ARC_Y[pc.land] ?? -70;
     x = (1 - t) ** 2 * REL.x + 2 * (1 - t) * t * cx + t * t * pc.to.x;
     y = (1 - t) ** 2 * REL.y + 2 * (1 - t) * t * cy + t * t * pc.to.y;
   } else {
@@ -816,8 +819,23 @@ function drawPitch(ms) {
   if (needle) needle.style.left = `${pct}%`;
 }
 
+/** The ump pops up and yells the call (flat or illegal pitches). */
+function showUmp(land) {
+  const el = $('crUmp');
+  if (!el) return;
+  const img = el.querySelector('img');
+  img.onerror = () => { img.hidden = true; };   // no picture: the call still shows
+  $('crUmpSay').textContent = UMP_CALLS[land] || 'BALL!';
+  el.hidden = false;
+  el.classList.remove('is-on');
+  void el.offsetWidth;   // restart the pop animation
+  el.classList.add('is-on');
+  clearTimeout(showUmp.t);
+  showUmp.t = setTimeout(() => { el.hidden = true; el.classList.remove('is-on'); }, 1700);
+}
+
 function landWord(land) {
-  return { short: 'short of the mat', long: 'past the mat', wide: 'off the side of the mat', plate: 'on the mat' }[land];
+  return { short: 'short of the mat', long: 'past the mat', wide: 'off the side of the mat', plate: 'on the mat', flat: 'flat, no arc at all', illegal: 'way over the height limit' }[land];
 }
 
 function swing() {
@@ -842,7 +860,10 @@ function take() {
   const pc = C.pitch;
   pc.live = false;
   if (pc.strike) callPitch('strike', 'Right on the mat. Called strike.');
-  else callPitch('ball', `Ball, ${landWord(pc.land)}.`);
+  else {
+    if (UMP_CALLS[pc.land]) showUmp(pc.land);
+    callPitch('ball', `Ball, ${landWord(pc.land)}.`);
+  }
 }
 
 function callPitch(call, text) {
@@ -1992,12 +2013,12 @@ function drillEye() {
   let rep = 0;
   let total = 0;
   drillShell('eye', `
-    <svg class="cr-pitch" id="crPitch" viewBox="0 0 330 160" role="img" aria-label="The pitch">
+    <div class="cr-pitch-wrap"><div class="cr-ump" id="crUmp" hidden aria-live="polite"><img src="${UMP_IMG}" alt="The ump"><span class="cr-ump-say" id="crUmpSay"></span></div><svg class="cr-pitch" id="crPitch" viewBox="0 0 330 160" role="img" aria-label="The pitch">
       <rect x="270" y="122" width="32" height="12" rx="2" class="cr-mat"/>
       <circle id="crShadow" cx="0" cy="0" r="6" class="cr-shadow" visibility="hidden"/>
       <circle id="crBall" cx="${REL.x}" cy="${REL.y}" r="6" class="cr-ball"/>
       <text x="286" y="154" text-anchor="middle" class="cr-svgtext">plate</text>
-    </svg>
+    </svg></div>
     <p class="cr-msg" id="crMsg" aria-live="polite">${N} pitches. Call it before it lands.</p>
     <div class="cr-eye">
       <button type="button" class="aces-btn cr-swing" id="crBallBtn" disabled>Ball</button>
@@ -2012,9 +2033,11 @@ function drillEye() {
     cancelAnimationFrame(pc.raf);
     const ms = performance.now() - pc.t0;
     const right = strike === pc.strike;
+    if (UMP_CALLS[pc.land]) showUmp(pc.land);
     const sc = eyeScore(right, ms, tune.flightMs);
     total += sc;
-    endPitch(right ? `${pc.strike ? 'Strike' : 'Ball'}. ${sc >= 0.9 ? 'Great eye.' : sc >= 0.6 ? 'Good call.' : 'Right, but late.'}` : `Nope, that was a ${pc.strike ? 'strike' : 'ball'}.`);
+    const why = UMP_CALLS[pc.land] ? ` (${landWord(pc.land)})` : '';
+    endPitch(right ? `${pc.strike ? 'Strike' : 'Ball'}${why}. ${sc >= 0.9 ? 'Great eye.' : sc >= 0.6 ? 'Good call.' : 'Right, but late.'}` : `Nope, that was a ${pc.strike ? 'strike' : 'ball'}${why}.`);
   };
   const endPitch = (line) => {
     callBtns(false);
@@ -2046,7 +2069,7 @@ function drillEye() {
       if (!pc?.live) return;
       const ms = now - pc.t0;
       drawPitch(ms * (TIMING.flightMs / tune.flightMs));   // same picture, at this level's speed
-      if (ms >= tune.flightMs) { pc.live = false; endPitch(`Too late. That was a ${pc.strike ? 'strike' : 'ball'}.`); return; }
+      if (ms >= tune.flightMs) { pc.live = false; if (UMP_CALLS[pc.land]) showUmp(pc.land); endPitch(`Too late. That was a ${pc.strike ? 'strike' : 'ball'}.`); return; }
       pc.raf = requestAnimationFrame(frame);
     };
     C.pitch.raf = requestAnimationFrame(frame);

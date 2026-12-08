@@ -67,12 +67,20 @@ export function swingWindowMs(contact, { mood = 0, timing = 0 } = {}) {
 /** Chance a pitch is a strike (lands on the mat), from the pitcher's rating. */
 export const strikeChance = (pitch) => clamp(0.64 + 0.05 * (((Number(pitch) || 50) - 50) / 10), 0.5, 0.8);
 
-/** Where this pitch lands. Balls miss short, long or wide, so you can see them coming. */
+/**
+ * Where this pitch lands. Balls miss short, long or wide, so you can see them coming,
+ * or they land on the mat but are called by the ump: flat (no arc) or illegal (way
+ * over the height limit). For those you have to read the arc, not the landing spot.
+ */
 export function rollPitch(pitch, random = Math.random) {
   if (random() < strikeChance(pitch)) return { strike: true, land: 'plate', x: (random() - 0.5) * 0.6 };
   const r = random();
-  return { strike: false, land: r < 0.4 ? 'short' : r < 0.75 ? 'long' : 'wide', x: (random() < 0.5 ? -1 : 1) * (0.8 + random() * 0.5) };
+  const land = r < 0.3 ? 'short' : r < 0.55 ? 'long' : r < 0.72 ? 'wide' : r < 0.86 ? 'flat' : 'illegal';
+  return { strike: false, land, x: (random() < 0.5 ? -1 : 1) * (0.8 + random() * 0.5) };
 }
+
+/** The ump's call for balls that land on the mat. */
+export const UMP_CALLS = Object.freeze({ flat: 'FLAT!', illegal: 'ILLEGAL!' });
 
 /**
  * A swing. dt: ms from the ball reaching the plate (negative = early).
