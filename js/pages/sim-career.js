@@ -32,7 +32,7 @@ import {
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, isPitcher, NON_PITCHER_START, effectiveRatings, afterGame,
   vibesChange, UMP_CALLS, EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
-  CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward,
+  CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward, ageRatings,
   BADGES, newBadges, INJURY_ODDS, INJURIES, injuryOf, hurtTemps, hofEntry, boardEntry, eyeScore
 } from '../domain/sim-career.js';
 import { MASCOTS, mountMascot } from '../features/sim/mascot.js';
@@ -181,6 +181,11 @@ function skillPool(c) {
   const pools = [...new Set(Object.values(DRILLS).map((d) => d.stat))].filter((k) => RATING_ABBR[k] && c.skillPts?.[k]);
   if (!pools.length) return '';
   return `<p class="cr-pools">Drill points: ${pools.map((k) => `<span class="cr-chip">${esc(RATING_ABBR[k])} ${c.skillPts[k]}</span>`).join(' ')}</p>`;
+}
+
+function agingNote(aged) {
+  if (!aged.length) return '<p class="cr-note">Another year older, but you\'re still right where you started. No ratings slipped.</p>';
+  return `<p class="cr-note">Another year older: ${aged.map((x) => `${esc(RATING_ABBR[x.stat])} ${x.from} to ${x.to}`).join(', ')}.</p>`;
 }
 
 function badgeRow(c) {
@@ -366,6 +371,7 @@ function renderHub() {
         </div>
         <span class="cr-points" title="General points: spend on any rating">${c.points} pts</span>
       </div>
+      ${st.kind === 'offseason' && c.off?.aged ? agingNote(c.off.aged) : ''}
       ${c.mascot ? `<div class="cr-mascot-row"><canvas class="cr-mascot" id="crMascotHub" width="80" height="80" aria-label="${esc(MASCOTS[c.mascot]?.name || '')}, the team mascot"></canvas><span><strong>${esc(MASCOTS[c.mascot]?.name || '')}</strong><br><span class="cr-muted cr-small">Team mascot. Dances when you get a hit.</span></span></div>` : ''}
       ${statusChips(c)}
       ${badgeRow(c)}
@@ -466,9 +472,12 @@ async function endSeason() {
   c.stop = (c.stop + 1) % calLen();
   c.schedule = [];
   c.playoffs = null;
-  c.off = { steps: [...(stop().steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null };
+  // Another year older: every rating slips a little (never below where he started).
+  const aged = ageRatings(c);
+  c.off = { steps: [...(stop().steps || [])], i: 0, prepared: false, queue: [], redraft: false, declared: false, stripTopPick: null, expansion: null, result: null, aged };
   c.flags = { ...(c.flags || {}), redraftAnnounced: false };
   await save();
+  saveBoardNow();
   renderHub();
 }
 

@@ -511,6 +511,25 @@ export const HURT_GAMES = 3;   // playing through it: the dip lasts this many ga
 export const hurtTemps = (key) => Object.entries(injuryOf(key).stats).map(([stat, amount]) => ({ stat, amount, games: HURT_GAMES, injury: key }));
 
 // ---------------------------------------------------------------------------
+// Aging: after every full season, ratings slip a little (Speed most). Never below
+// where the player started (his real stats on day one): only trained gains fade.
+// ---------------------------------------------------------------------------
+
+export const AGING = Object.freeze({ contact: 1, power: 1, speed: 2, range: 1, arm: 1, pitch: 1 });
+
+/** Age the career one season. Returns the changes: [{ stat, from, to }]. */
+export function ageRatings(c) {
+  const out = [];
+  for (const [stat, drop] of Object.entries(AGING)) {
+    const from = Math.round(c.ratings?.[stat] ?? 0);
+    const floor = Math.round(c.startRatings?.[stat] ?? SCALE.MIN);
+    const to = Math.max(Math.min(from, floor), from - drop);
+    if (to !== from) { c.ratings[stat] = to; out.push({ stat, from, to }); }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
 // Hall of Fame and the leaderboard
 // ---------------------------------------------------------------------------
 
