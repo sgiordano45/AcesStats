@@ -168,6 +168,7 @@ export function gamePoints(box, won) {
 
 export const DRILLS = Object.freeze({
   cage: { label: 'Cage work', blurb: 'Five pitches. Stop the needle in the green for each one.', stat: 'contact' },
+  eye: { label: 'Batting eye', blurb: 'Six pitches. Call Ball or Strike before it lands. Right and early scores best.', stat: 'contact' },
   tee: { label: 'Tee work', blurb: 'Three swings. Stop the power meter as close to full as you can.', stat: 'power' },
   bases: { label: 'Baserunning', blurb: 'Tap as fast as you can for five seconds.', stat: 'speed' },
   bullpen: { label: 'Bullpen', blurb: 'Five pitches. Stop the arc meter in the green to drop each one on the mat. The green moves every pitch.', stat: 'pitch' },
@@ -194,8 +195,19 @@ export function drillTuning(k, rating, vibes = 0) {
   if (k === 'cage') return { level, sweepMs: Math.round(lerp3(1300, 1100, 820, t)), windowPct: lerp3(22, 16, 8, t) };
   if (k === 'tee') return { level, periodMs: Math.round(lerp3(1100, 900, 620, t)) };
   if (k === 'bases') return { level, goal: Math.round(lerp3(28, 36, 46, t)) };
+  if (k === 'eye') return { level, flightMs: Math.round(lerp3(1950, 1700, 1300, t)) };
   if (k === 'bullpen') return { level, periodMs: Math.round(lerp3(1200, 1000, 700, t)), bandPct: lerp3(26, 18, 10, t) };
   return { level, showMs: Math.round(lerp3(1550, 1300, 900, t)) };
+}
+
+/**
+ * Batting eye: one call's score. Wrong = 0; right = 0.4, plus up to 0.6 for calling it
+ * early (share of the flight left when you called it).
+ */
+export function eyeScore(correct, calledAtMs, flightMs) {
+  if (!correct) return 0;
+  const early = clamp(1 - calledAtMs / flightMs, 0, 1);
+  return 0.4 + 0.6 * Math.min(1, early / 0.5);   // calling with half the flight left is full marks
 }
 
 /** Points from a drill score (0-1). */
@@ -413,6 +425,114 @@ export function aceysAward(line = {}, games = 20, random = Math.random) {
   return { name: FUN_AWARDS[Math.floor(random() * FUN_AWARDS.length)], points: 0, real: false };
 }
 
+// ---------------------------------------------------------------------------
+// Badges (Career Mode only; not on real player pages)
+// ---------------------------------------------------------------------------
+
+export const BADGES = Object.freeze([
+  { id: 'first-hit', name: 'First Knock', desc: 'Your first career hit' },
+  { id: 'first-hr', name: 'Moonshot', desc: 'Your first career home run' },
+  { id: 'four-hit', name: 'Locked In', desc: 'Four hits in a game' },
+  { id: 'cycle', name: 'Hit for the Cycle', desc: 'A single, double, triple and homer in one game' },
+  { id: 'hits-100', name: 'Century Club', desc: '100 career hits' },
+  { id: 'hr-25', name: 'Long Ball', desc: '25 career home runs' },
+  { id: 'season-600', name: '.600 Season', desc: 'Hit .600 or better in a season (40+ at-bats)' },
+  { id: 'iron', name: 'Iron Man', desc: 'Play 100 career games' },
+  { id: 'champion', name: 'Champion', desc: 'Win a title' },
+  { id: 'aceys', name: 'Acey Winner', desc: 'Win a real award at the Aceys' },
+  { id: 'captain', name: 'Wear the C', desc: 'Get named captain' },
+  { id: 'short-win', name: 'Short-Handed', desc: 'Win a game with 8 or fewer' },
+  { id: 'mound', name: 'Emergency Arm', desc: 'Pitch a whole game and allow 3 runs or fewer' },
+  { id: 'mascot', name: 'Mascot Whisperer', desc: 'Bring a mascot to the dugout' },
+  { id: 'dome', name: 'Dome Opener', desc: 'Play a game in the Aces Dome' },
+  { id: 'rated-80', name: 'Legend', desc: 'Max out any rating at 80' }
+]);
+
+/**
+ * Badges earned now that weren't before. ctx (after a game): { box, won, short, pitchedRuns, dome }.
+ * Everything else is read off the career.
+ */
+export function newBadges(c, ctx = {}) {
+  const have = new Set((c.badges || []).map((b) => b.id));
+  const car = c.career || {};
+  const season = c.season || {};
+  const box = ctx.box || null;
+  const singles = box ? box.h - box.d - box.t - box.hr : 0;
+  const checks = {
+    'first-hit': car.h >= 1,
+    'first-hr': car.hr >= 1,
+    'four-hit': !!box && box.h >= 4,
+    cycle: !!box && singles >= 1 && box.d >= 1 && box.t >= 1 && box.hr >= 1,
+    'hits-100': car.h >= 100,
+    'hr-25': car.hr >= 25,
+    'season-600': season.ab >= 40 && season.h / season.ab >= 0.6,
+    iron: car.g >= 100,
+    champion: (c.titles || 0) >= 1,
+    aceys: (c.awards || []).some((a) => a.real),
+    captain: !!c.captain,
+    'short-win': !!ctx.won && ctx.short > 0 && ctx.short < 9,
+    mound: ctx.pitchedRuns != null && ctx.pitchedRuns <= 3,
+    mascot: !!c.mascot,
+    dome: !!ctx.dome,
+    'rated-80': Object.values(c.ratings || {}).some((v) => v >= 80)
+  };
+  return BADGES.filter((b) => checks[b.id] && !have.has(b.id));
+}
+
+// ---------------------------------------------------------------------------
+// Nagging injuries (soft tissue): miss a game, or play through with a dip
+// ---------------------------------------------------------------------------
+
+export const INJURY_ODDS = 0.06;   // chance after a game
+export const INJURIES = Object.freeze([
+  { key: 'hamstring', name: 'Tight hamstring', felt: 'legging out a grounder', stats: { speed: -6 } },
+  { key: 'groin', name: 'Pulled groin', felt: 'going for a ball in the hole', stats: { speed: -4, range: -4 } },
+  { key: 'calf', name: 'Calf strain', felt: 'rounding first', stats: { speed: -5 } },
+  { key: 'oblique', name: 'Sore oblique', felt: 'on a big swing', stats: { power: -6 } },
+  { key: 'quad', name: 'Tight quad', felt: 'running out a double', stats: { speed: -3, power: -3 } },
+  { key: 'back', name: 'Back spasms', felt: 'bending down for a grounder', stats: { contact: -4, power: -3 } }
+]);
+export const injuryOf = (key) => INJURIES.find((i) => i.key === key) || INJURIES[0];
+export const HURT_GAMES = 3;   // playing through it: the dip lasts this many games
+
+/** Playing through: a temp dip for HURT_GAMES games. */
+export const hurtTemps = (key) => Object.entries(injuryOf(key).stats).map(([stat, amount]) => ({ stat, amount, games: HURT_GAMES, injury: key }));
+
+// ---------------------------------------------------------------------------
+// Hall of Fame and the leaderboard
+// ---------------------------------------------------------------------------
+
+/** A retired career, for the Hall of Fame. */
+export function hofEntry(c) {
+  return {
+    playerName: c.playerName,
+    team: c.teamName,
+    years: c.year,
+    seasons: (c.seasons || []).length,
+    line: { ...c.career },
+    titles: c.titles || 0,
+    awards: (c.awards || []).filter((a) => a.real).map((a) => a.name),
+    badges: (c.badges || []).length,
+    ratings: { ...c.ratings },
+    retiredAt: new Date().toISOString()
+  };
+}
+
+/** The public summary of an active career (leaderboard). */
+export function boardEntry(c) {
+  return {
+    playerName: c.playerName,
+    team: c.teamName,
+    year: c.year,
+    seasons: (c.seasons || []).length,
+    line: { ...c.career },
+    titles: c.titles || 0,
+    awards: (c.awards || []).filter((a) => a.real).length,
+    badges: (c.badges || []).length,
+    ratings: { ...c.ratings }
+  };
+}
+
 /** A brand-new career. player: a pool player; team: team key (lowercase). */
 export function newCareer({ player, team, teamName, random = Math.random }) {
   return {
@@ -441,6 +561,10 @@ export function newCareer({ player, team, teamName, random = Math.random }) {
     mods: {},                // league changes: { oppSpeed }
     rival: '',               // the super team (revenge games)
     awards: [],              // Aceys won: { year, name }
+    badges: [],              // { id, at }
+    injury: null,            // a nagging injury being played through: key
+    sitNext: false,          // sitting out the next game (injury)
+    hof: [],                 // this account's retired careers (Hall of Fame)
     points: 0,               // general points (games, events): spend on any rating
     skillPts: {},            // drill points, only for their own rating: { contact, power, speed }
     mood: 0,

@@ -3,11 +3,16 @@
 //
 //   simCareers/{uid}
 //     { ...career (see newCareer in js/domain/sim-career.js),
+//       (between careers, after a retire: just { playerId: null, hof: [...] })
 //       gameJson: string | null   // the game in progress, as JSON (engine state has
 //                                 // shapes Firestore won't store directly)
 //       createdAt, updatedAt }
 
-import { db, doc, getDoc, setDoc, deleteDoc, serverTimestamp } from '../core/firebase.js';
+//
+//   simCareerBoard/{uid}   the public summary for the leaderboard and Hall of Fame
+//     { owner, active: boardEntry() | null, hof: [hofEntry()], updatedAt }
+
+import { db, doc, getDoc, setDoc, deleteDoc, collection, getDocs, serverTimestamp } from '../core/firebase.js';
 
 const ref = (uid) => doc(db, 'simCareers', uid);
 
@@ -32,6 +37,19 @@ export async function saveCareer(uid, career) {
     createdAt: createdAt || serverTimestamp(),
     updatedAt: serverTimestamp()
   });
+}
+
+/** Write this account's leaderboard summary. */
+export async function saveBoard(uid, { owner, active, hof }) {
+  if (!uid) return;
+  const plain = JSON.parse(JSON.stringify({ owner: owner || 'Member', active: active || null, hof: hof || [] }));
+  await setDoc(doc(db, 'simCareerBoard', uid), { ...plain, updatedAt: serverTimestamp() });
+}
+
+/** Everyone's leaderboard summaries. */
+export async function loadBoard() {
+  const snap = await getDocs(collection(db, 'simCareerBoard'));
+  return snap.docs.map((d) => ({ uid: d.id, ...d.data() }));
 }
 
 /** Start over. */

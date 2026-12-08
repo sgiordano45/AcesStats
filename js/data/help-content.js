@@ -268,13 +268,13 @@ export const HELP_SECTIONS = [
     "id": "career-points",
     "title": "Ratings and points",
     "keywords": "points ratings raise upgrade cost game points drill points contact power speed range arm pitching max 80",
-    "body": "<p>Ratings run from 20 to 80, with 50 an average player. You raise them with points, using the <strong>+1</strong> buttons under your ratings.</p><p><strong>Game points</strong> work on any rating. Each game gives you 1, plus 1 for a win, 1 for a multi-hit game, 1 for an extra-base hit and 1 for a homer. Some event cards and the Aceys give points too, and a title is worth 5.</p><p><strong>Drill points</strong> only raise their own skill: cage work earns Contact points, tee work Power points, baserunning Speed points, the bullpen Pitching points. When you raise a rating, that skill's drill points are used first and game points cover the rest. Range and Arm have no drills, so game points are how you raise them.</p><p>Each +1 costs more as the rating climbs: 2 points below 45, 3 up to 54, 5 up to 64, 8 up to 74 and 12 up to the max of 80.</p>"
+    "body": "<p>Ratings run from 20 to 80, with 50 an average player. You raise them with points, using the <strong>+1</strong> buttons under your ratings.</p><p><strong>Game points</strong> work on any rating. Each game gives you 1, plus 1 for a win, 1 for a multi-hit game, 1 for an extra-base hit and 1 for a homer. Some event cards and the Aceys give points too, and a title is worth 5.</p><p><strong>Drill points</strong> only raise their own skill: cage work and batting eye earn Contact points, tee work Power points, baserunning Speed points, the bullpen Pitching points. When you raise a rating, that skill's drill points are used first and game points cover the rest. Range and Arm have no drills, so game points are how you raise them.</p><p>Each +1 costs more as the rating climbs: 2 points below 45, 3 up to 54, 5 up to 64, 8 up to 74 and 12 up to the max of 80.</p>"
    },
    {
     "id": "career-training",
     "title": "Training",
     "keywords": "training drill cage tee baserunning bullpen pitching team bonding session level rookie regular veteran all-star legend repeat",
-    "body": "<p>You get <strong>one training session between games</strong>. Pick one of five drills:</p><ul><li><strong>Cage work (Contact):</strong> five reps of stopping a sweeping needle in the green.</li><li><strong>Tee work (Power):</strong> three reps of stopping a power meter as close to full as you can.</li><li><strong>Baserunning (Speed):</strong> tap as fast as you can for five seconds.</li><li><strong>Bullpen (Pitching):</strong> five pitches; stop the arc meter in the green to drop each one on the mat. The green moves every pitch.</li><li><strong>Team bonding (team vibes):</strong> tap the good-vibes messages in the group chat and let the drama scroll by. This raises team vibes instead of earning points.</li></ul><p>Skill drills earn 0 to 3 points depending on how you do. Drills get harder as the skill gets better (Rookie, Regular, Veteran, All-Star, Legend), so your weakest skills are the easiest to improve. You can't run the same drill twice in a row.</p>"
+    "body": "<p>You get <strong>one training session between games</strong>. Pick one of six drills:</p><ul><li><strong>Cage work (Contact):</strong> five reps of stopping a sweeping needle in the green.</li><li><strong>Batting eye (Contact):</strong> six pitches; call Ball or Strike before each one lands. You score for being right and more for calling it early, while the landing shadow is still fuzzy.</li><li><strong>Tee work (Power):</strong> three reps of stopping a power meter as close to full as you can.</li><li><strong>Baserunning (Speed):</strong> tap as fast as you can for five seconds.</li><li><strong>Bullpen (Pitching):</strong> five pitches; stop the arc meter in the green to drop each one on the mat. The green moves every pitch.</li><li><strong>Team bonding (team vibes):</strong> tap the good-vibes messages in the group chat and let the drama scroll by. This raises team vibes instead of earning points.</li></ul><p>Skill drills earn 0 to 3 points depending on how you do. Drills get harder as the skill gets better (Rookie, Regular, Veteran, All-Star, Legend), so your weakest skills are the easiest to improve. You can't run the same drill twice in a row.</p>"
    },
    {
     "id": "career-mood-vibes",
@@ -327,10 +327,28 @@ export const HELP_SECTIONS = [
     "body": "<p>Your team's mascot lives on your career page and in the corner of your at-bat card. He dances whenever you get a hit, and longer for a homer. Keep him close: the dugout isn't the same without him.</p>"
    },
    {
+    "id": "career-injuries",
+    "title": "Nagging injuries",
+    "keywords": "injury injured hurt hamstring groin calf oblique quad back sit out play through",
+    "body": "<p>Now and then after a game you'll tweak something: a tight hamstring, a pulled groin, a calf strain, a sore oblique, a tight quad or back spasms. You decide what to do:</p><ul><li><strong>Sit out the next game:</strong> it's played without you and doesn't count in your stats. After that you're healthy.</li><li><strong>Play through it:</strong> the ratings that injury affects dip a few points for 3 games. Sometimes it gets worse, and you have to sit out the next game anyway.</li></ul>"
+   },
+   {
+    "id": "career-badges",
+    "title": "Badges",
+    "keywords": "badges achievements earn cycle century club champion legend",
+    "body": "<p>Your career page lists every badge you can earn, from your first hit to hitting for the cycle, 100 career hits, a title or maxing out a rating. Earned badges light up, and your badge count shows on the leaderboard. Badges belong to Career Mode only; they don't show on real player pages.</p>"
+   },
+   {
+    "id": "career-leaderboard",
+    "title": "Leaderboard and Hall of Fame",
+    "keywords": "leaderboard hall of fame compare rank retire retired players",
+    "body": "<p>Tap <strong>Leaderboard and Hall of Fame</strong> on your career page.</p><ul><li><strong>Active careers:</strong> everyone's current player, ranked by hits, home runs, batting average (50 or more at-bats), titles or badges.</li><li><strong>Hall of Fame:</strong> every retired player, with his seasons, line, titles, Aceys and badges.</li></ul><p>To <strong>retire</strong> your player, tap <strong>Retire</strong> at the bottom of your career page. His whole career goes into your Hall of Fame for good, and you start a new player. <strong>Start over without saving</strong> deletes the current player instead, but players you've already retired stay in the Hall of Fame.</p>"
+   },
+   {
     "id": "career-saving",
     "title": "Saving and starting over",
     "keywords": "save resume leave restart delete new career",
-    "body": "<p>Your career saves automatically after every at-bat and every game. Leave in the middle of a game and it picks up where you left off.</p><p>To start fresh, use <strong>Start a new career</strong> at the bottom of your career page. That deletes your current career for good: ratings, stats, points and all.</p>"
+    "body": "<p>Your career saves automatically after every at-bat and every game. Leave in the middle of a game and it picks up where you left off.</p><p>To start fresh, retire your player (he goes into your Hall of Fame) or use <strong>Start over without saving</strong>, which deletes the current player for good.</p>"
    }
   ]
  },

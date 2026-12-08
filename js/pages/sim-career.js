@@ -18,7 +18,7 @@
 
 import { initPage, pageReady } from '../core/app.js';
 import { loadSimPool } from '../data/sim.js';
-import { loadCareer, saveCareer, deleteCareer } from '../data/sim-career.js';
+import { loadCareer, saveCareer, saveBoard, loadBoard } from '../data/sim-career.js';
 import { RATING_KEYS, RATING_ABBR, RATING_LABELS, positionTag, leagueSummary, reviveLeague, formatOf, bestOverall, BOSS } from '../domain/sim-ratings.js';
 import { runOffseason, pickExpansionTeam } from '../domain/sim-career-draft.js';
 import { CAREER_EVENTS } from '../data/sim-career-events.js';
@@ -32,7 +32,8 @@ import {
   WALK_ODDS, STRIKEOUT_ODDS, nextCount, makeSchedule, addLine, gamePoints, newCareer, blankLine,
   DRILLS, drillTuning, drillPoints, vibesGain, VIBES_PER_STEP, ratingCost, payFor, trainable, isPitcher, NON_PITCHER_START, effectiveRatings, afterGame,
   EVENT_ODDS, eligibleEvents, variantFor, pickEvent, pickText, eventText, fillText, applyEffects, markSeen,
-  CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward
+  CHAIN_ODDS, advanceChain, resetEndedChains, aceysAward,
+  BADGES, newBadges, INJURY_ODDS, INJURIES, injuryOf, hurtTemps, hofEntry, boardEntry, eyeScore
 } from '../domain/sim-career.js';
 import { MASCOTS, mountMascot } from '../features/sim/mascot.js';
 import { generateDouble, generateBracket, ROUND_KEYS } from './playoffs-format.js';
@@ -116,6 +117,25 @@ function show(which) {
   window.scrollTo({ top: 0 });
 }
 
+/** Update this account's leaderboard / Hall of Fame summary. */
+function saveBoardNow() {
+  const c = C.career;
+  const hof = c ? (c.hof || []) : (C.hof || []);
+  saveBoard(C.uid, { owner: C.ownerName, active: c?.playerId ? boardEntry(c) : null, hof }).catch((err) => console.warn('[career] board', err));
+}
+
+/** Check for new badges; toast each one. ctx: after-game details (see newBadges). */
+function awardBadges(ctx = {}) {
+  const c = C.career;
+  if (!c) return [];
+  const got = newBadges(c, ctx);
+  if (!got.length) return [];
+  const at = new Date().toISOString();
+  c.badges = [...(c.badges || []), ...got.map((b) => ({ id: b.id, at }))];
+  got.forEach((b) => showToast(`Badge earned: ${b.name}`, 'success'));
+  return got;
+}
+
 function save() {
   const c = C.career;
   C.saving = C.saving.then(() => saveCareer(C.uid, c)).catch((err) => {
@@ -146,10 +166,11 @@ function statusChips(c) {
   if (c.mood) chips.push(`<span class="cr-chip ${c.mood > 0 ? 'is-up' : 'is-down'}">Mood ${c.mood > 0 ? '+' : ''}${c.mood}</span>`);
   if (c.vibes) chips.push(`<span class="cr-chip ${c.vibes > 0 ? 'is-up' : 'is-down'}" title="Your teammates hit a little ${c.vibes > 0 ? 'better' : 'worse'}">Team vibes ${c.vibes > 0 ? '+' : ''}${c.vibes}</span>`);
   for (const t of c.temps || []) {
-    chips.push(`<span class="cr-chip ${t.amount > 0 ? 'is-up' : 'is-down'}">${esc(TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat)} ${t.amount > 0 ? '+' : ''}${t.amount} · ${t.games} game${t.games === 1 ? '' : 's'}</span>`);
+    chips.push(`<span class="cr-chip ${t.amount > 0 ? 'is-up' : 'is-down'}">${t.injury ? `${esc(injuryOf(t.injury).name)}: ` : ''}${esc(TEMP_WORD[t.stat] || RATING_LABELS[t.stat] || t.stat)} ${t.amount > 0 ? '+' : ''}${t.amount} · ${t.games} game${t.games === 1 ? '' : 's'}</span>`);
   }
   if (c.captain) chips.push('<span class="cr-chip">Captain</span>');
   if (c.lateNext) chips.push('<span class="cr-chip is-down">Late to the next game</span>');
+  if (c.sitNext) chips.push(`<span class="cr-chip is-down">Sitting out the next game (${esc(injuryOf(c.injury).name.toLowerCase())})</span>`);
   return chips.length ? `<div class="cr-chips">${chips.join('')}</div>` : '';
 }
 
@@ -157,6 +178,13 @@ function skillPool(c) {
   const pools = Object.values(DRILLS).map((d) => d.stat).filter((k) => RATING_ABBR[k] && c.skillPts?.[k]);
   if (!pools.length) return '';
   return `<p class="cr-pools">Drill points: ${pools.map((k) => `<span class="cr-chip">${esc(RATING_ABBR[k])} ${c.skillPts[k]}</span>`).join(' ')}</p>`;
+}
+
+function badgeRow(c) {
+  const have = new Map((c.badges || []).map((b) => [b.id, b]));
+  return `<details class="cr-badges"><summary>Badges: ${have.size} of ${BADGES.length}</summary>
+    <ul>${BADGES.map((b) => `<li class="${have.has(b.id) ? 'is-earned' : ''}"><strong>${esc(b.name)}</strong><span class="cr-muted">${esc(b.desc)}</span></li>`).join('')}</ul>
+  </details>`;
 }
 
 function trainTiles(c) {
@@ -199,6 +227,7 @@ async function raise(k) {
   if (pay.fromSkill) c.skillPts = { ...c.skillPts, [k]: (c.skillPts[k] || 0) - pay.fromSkill };
   c.points -= pay.fromGeneral;
   c.ratings[k] = Math.round(c.ratings[k]) + 1;
+  awardBadges();
   await save();
   renderHub();
 }
@@ -258,6 +287,7 @@ function renderSetup(profile) {
     $('crStart').addEventListener('click', async () => {
       $('crStart').disabled = true;
       C.career = newCareer({ player: pick, team, teamName: capWords(team) });
+      C.career.hof = C.hof || [];
       startSeason();
       await save();
       renderHub();
@@ -335,6 +365,7 @@ function renderHub() {
       </div>
       ${c.mascot ? `<div class="cr-mascot-row"><canvas class="cr-mascot" id="crMascotHub" width="80" height="80" aria-label="${esc(MASCOTS[c.mascot]?.name || '')}, the team mascot"></canvas><span><strong>${esc(MASCOTS[c.mascot]?.name || '')}</strong><br><span class="cr-muted cr-small">Team mascot. Dances when you get a hit.</span></span></div>` : ''}
       ${statusChips(c)}
+      ${badgeRow(c)}
       ${trainTiles(c)}
       ${skillPool(c)}
       <p class="cr-muted cr-small">Game points (${c.points}) raise any rating. Drill points only raise their own skill and get used first. Each +1 costs more the higher the rating, up to 80.</p>
@@ -356,7 +387,15 @@ function renderHub() {
         return `<li><span>${x.home ? 'vs' : 'at'} ${esc(capWords(x.opp))}</span><span class="${r === 'W' ? 'is-win' : r === 'L' ? 'is-loss' : ''}">${r} ${score}</span><span class="cr-muted">${esc(x.res.line || '')}${x.res.short && x.res.short < 9 ? ` · played with ${x.res.short}` : ''}</span></li>`;
       }).join('')}</ol>
     </section>` : ''}
-    <p class="cr-foot"><button type="button" class="aces-btn is-ghost" id="crReset">Start a new career</button></p>`;
+    <section class="aces-card cr-card">
+      <div class="cr-row"><h3 class="cr-h3">Around the league</h3>
+        <button type="button" class="aces-btn" id="crBoard">Leaderboard and Hall of Fame</button></div>
+      ${(c.hof || []).length ? `<p class="cr-muted cr-small">Your Hall of Fame: ${c.hof.map((h) => esc(h.playerName)).join(', ')}</p>` : ''}
+    </section>
+    <p class="cr-foot">
+      <button type="button" class="aces-btn" id="crRetire">Retire ${esc(c.playerName)}</button>
+      <button type="button" class="aces-btn is-ghost" id="crReset">Start over without saving</button>
+    </p>`;
 
   $('crPlay')?.addEventListener('click', () => (c.game ? resumeGame() : c.playoffs ? startPlayoffGame() : startGame(i)));
   $('crStartPlayoffs')?.addEventListener('click', startPlayoffs);
@@ -391,10 +430,23 @@ function renderHub() {
       onDone: () => { c.off.queue.shift(); save(); renderHub(); }
     });
   }
-  $('crReset').addEventListener('click', async () => {
-    if (!await confirmModal('This deletes your whole career: ratings, stats and points.', { title: 'Start a new career?', confirmLabel: 'Delete career' })) return;
-    await deleteCareer(C.uid);
+  $('crBoard').addEventListener('click', () => renderBoard());
+  $('crRetire').addEventListener('click', async () => {
+    if (!await confirmModal(`${c.playerName}'s career goes into your Hall of Fame (stats, titles, awards and badges), and you start a new player.`, { title: `Retire ${c.playerName}?`, confirmLabel: 'Retire him' })) return;
+    if (c.game && !await confirmModal('You have a game in progress. It won\'t be finished or counted.', { title: 'Retire mid-game?', confirmLabel: 'Retire anyway' })) return;
+    C.hof = [...(c.hof || []), hofEntry(c)];
     C.career = null;
+    await saveCareer(C.uid, { playerId: null, hof: C.hof });
+    saveBoardNow();
+    showToast(`${c.playerName} is in your Hall of Fame.`, 'success');
+    renderSetup(C.profile);
+  });
+  $('crReset').addEventListener('click', async () => {
+    if (!await confirmModal('This deletes this career for good: ratings, stats and points. It won\'t go in your Hall of Fame (players you\'ve retired stay there).', { title: 'Start over without saving?', confirmLabel: 'Delete this career' })) return;
+    C.hof = c.hof || [];
+    C.career = null;
+    await saveCareer(C.uid, { playerId: null, hof: C.hof });
+    saveBoardNow();
     renderSetup(C.profile);
   });
   show('crHub');
@@ -834,9 +886,11 @@ function finishGame() {
   const mi = g.career.mine;
   const us = g.score[mi];
   const them = g.score[1 - mi];
-  const box = g.teams[mi].box[c.playerId] || blankLine();
+  const sat = !!g.career.sat;
+  const satWith = sat ? injuryOf(c.injury).name.toLowerCase() : '';
+  const box = (!sat && g.teams[mi].box[c.playerId]) || blankLine();
   const won = us > them;
-  let pts = gamePoints(box, won);
+  let pts = sat ? 0 : gamePoints(box, won);
   const po = g.career.playoff;
   let poNote = '';
   if (po) {
@@ -855,7 +909,7 @@ function finishGame() {
     }
   } else {
     const gm = c.schedule[g.career.sched];
-    gm.res = { us, them, line: todayLine(box), how: g.result?.how || '', short: g.career.short || 0 };
+    gm.res = { us, them, line: sat ? `Sat out (${satWith})` : todayLine(box), how: g.result?.how || '', short: g.career.short || 0 };
     if (us > them) c.record.w += 1; else if (us < them) c.record.l += 1; else c.record.t += 1;
   }
   if (g.career.short && g.career.short < 9 && won) {
@@ -863,16 +917,30 @@ function finishGame() {
     c.vibesClock = 0;
     poNote = [poNote, `Won with only ${g.career.short}${g.career.sub ? ` (and ${g.career.sub} subbing)` : ''}. Team vibes +1.`].filter(Boolean).join(' ');
   }
-  c.season = addLine(c.season, box);
-  c.career = addLine(c.career, box);
+  if (!sat) {
+    c.season = addLine(c.season, box);
+    c.career = addLine(c.career, box);
+  }
   c.points += pts;
+  if (sat) { c.sitNext = false; c.injury = null; }
   afterGame(c);   // boosts tick down, mood drifts back, training session ready
+  if (!c.sitNext && !c.temps.some((t) => t.injury)) c.injury = null;   // healed
+  const earned = sat ? [] : awardBadges({
+    box, won, short: g.career.short || 0, dome: !!stop().indoor,
+    pitchedRuns: g.career.pitched ? g.teams[mi].pit.r : null
+  });
   const playedN = c.schedule.filter((x) => x.res).length;
   const lateSeason = !po && c.schedule.length > 0 && playedN >= c.schedule.length * 0.75 && playedN < c.schedule.length;
   const between = eligibleEvents(CAREER_EVENTS, c, { phase: 'between', lateSeason });
   const story = between.filter((e) => e.chain);
   let ev = null;
-  if (story.length && Math.random() < CHAIN_ODDS) ev = pickEvent(story);
+  // A nagging injury comes first (not while already hurt or sitting).
+  const hurt = !sat && !c.injury && !c.sitNext && Math.random() < INJURY_ODDS;
+  if (hurt) {
+    const inj = INJURIES[Math.floor(Math.random() * INJURIES.length)];
+    c.injury = inj.key;
+    c.pending = { id: 'nagging-injury', vars: { team: c.teamName, injury: inj.name, felt: inj.felt, injuryKey: inj.key } };
+  } else if (story.length && Math.random() < CHAIN_ODDS) ev = pickEvent(story);
   else if (Math.random() < EVENT_ODDS.between) ev = pickEvent(between.filter((e) => !e.chain));
   if (ev) {
     const mate = ev.chain ? (c.vars?.[`${ev.chain}Mate`] || randomTeammate())
@@ -884,13 +952,15 @@ function finishGame() {
   c.game = null;
   c.ab = null;
   save();
+  saveBoardNow();
 
   const recap = recentPlays(g);
   $('crGame').innerHTML = `
     <section class="aces-card cr-card">
       <p class="cr-kicker">${po ? `Playoffs · ${esc(po.round)}${po.of > 1 ? `, game ${po.gi + 1}` : ''} · ` : ''}Final${g.result?.how ? ` · ${esc(g.result.how)}` : ''}</p>
       <h2 class="aces-card-title">${esc(g.teams[0].name)} ${g.score[0]}, ${esc(g.teams[1].name)} ${g.score[1]} · ${won ? 'Win' : us < them ? 'Loss' : 'Tie'}</h2>
-      <p class="cr-muted">Your line: ${esc(todayLine(box) || '0 for 0')}</p>
+      <p class="cr-muted">${sat ? `You sat this one out with the ${esc(satWith)}. It doesn't count in your stats.` : `Your line: ${esc(todayLine(box) || '0 for 0')}`}</p>
+      ${earned.length ? `<p class="cr-note">Badge${earned.length > 1 ? 's' : ''} earned: ${earned.map((b) => esc(b.name)).join(', ')}</p>` : ''}
       <div class="cr-tiles is-two">
         <div class="cr-tile"><b>+${pts}</b><span>Points earned</span></div>
         <div class="cr-tile"><b>${po ? (({ w, l }) => `${w}-${l}`)(playoffRecord(c.playoffs, c.team)) : recText(c.record)}</b><span>${esc(c.teamName)}${po ? ' in the playoffs' : ''}</span></div>
@@ -944,6 +1014,23 @@ function rollAttendance() {
   return roster.filter((p) => here.has(p.id)).map((p) => p.id);
 }
 
+/** Injured: the game is played (simmed) without you, and doesn't go in your stats. */
+function sitOutGame({ opp: oppKey, home: atHome, sched, playoff }) {
+  const c = C.career;
+  const roster = rosterOf(c.team);
+  const ids = showUp(roster.filter((p) => p.id !== c.playerId));
+  const mine = sideFor(c.team, { ids });
+  const opp = sideFor(oppKey);
+  const [away, home] = atHome ? [opp, mine] : [mine, opp];
+  const league = fmt().key === 'summer' && C.pool.summerLeague ? C.pool.summerLeague : C.pool.league;
+  const g = newGame({ away, home, league: leagueSummary(league), conditions: stop().indoor ? 'perfect' : randomConditions(), park: fmt().park });
+  simToEnd(g);
+  g.career = { mine: atHome ? 1 : 0, sched, playoff, seen: Math.max(0, g.log.length - 8), sat: true, short: 0, sub: '', pitched: false, ejected: false, noMascot: true };
+  c.game = g;
+  c.ab = null;
+  finishGame();
+}
+
 /** Your team's regular pitcher (not you): the best natural pitcher on the roster. */
 function regularPitcher() {
   const c = C.career;
@@ -968,6 +1055,7 @@ function forcePitcher(team, id) {
 /** Check attendance before a game: 9+ just plays; 8 or fewer brings up the crunch. */
 function preGame(spec) {
   const c = C.career;
+  if (c.sitNext) { sitOutGame(spec); return; }
   // Captains: once in a while something goes wrong before first pitch (the no-pitcher card).
   if (!spec.checked && c.captain && Math.random() < 0.08) {
     const reg = regularPitcher();
@@ -1431,6 +1519,61 @@ function offseasonCard(c) {
 }
 
 // ---------------------------------------------------------------------------
+// Leaderboard and Hall of Fame (simCareerBoard)
+// ---------------------------------------------------------------------------
+
+const BOARD_SORTS = {
+  ba: { label: 'Batting average (50+ AB)', val: (e) => (e.line?.ab >= 50 ? e.line.h / e.line.ab : -1), show: (e) => (e.line?.ab ? fmtAvg(e.line.h / e.line.ab) : '.000') },
+  h: { label: 'Hits', val: (e) => e.line?.h || 0, show: (e) => e.line?.h || 0 },
+  hr: { label: 'Home runs', val: (e) => e.line?.hr || 0, show: (e) => e.line?.hr || 0 },
+  titles: { label: 'Titles', val: (e) => e.titles || 0, show: (e) => e.titles || 0 },
+  badges: { label: 'Badges', val: (e) => e.badges || 0, show: (e) => e.badges || 0 }
+};
+
+async function renderBoard(tab = 'active', sort = 'h') {
+  show('crGame');
+  $('crGame').innerHTML = '<section class="aces-card cr-card"><p class="cr-muted">Loading the leaderboard...</p></section>';
+  let rows = [];
+  try { rows = await loadBoard(); } catch (err) { console.error(err); }
+  const draw = () => {
+    const S = BOARD_SORTS[sort];
+    const avgOf = (l) => (l?.ab ? fmtAvg(l.h / l.ab) : '.000');
+    let body;
+    if (tab === 'active') {
+      const list = rows.filter((r) => r.active).map((r) => ({ ...r.active, owner: r.owner, uid: r.uid }))
+        .sort((a, b) => S.val(b) - S.val(a)).filter((e) => S.val(e) >= 0);
+      body = list.length ? `<div class="aces-table-wrap"><table class="aces-table is-compact cr-board">
+        <thead><tr><th>#</th><th>Player</th><th class="is-num">Yrs</th><th class="is-num">BA</th><th class="is-num">H</th><th class="is-num">HR</th><th class="is-num">Titles</th><th class="is-num">Badges</th></tr></thead>
+        <tbody>${list.map((e, i) => `<tr class="${e.uid === C.uid ? 'is-me' : ''}"><td>${i + 1}</td><td><strong>${esc(e.playerName)}</strong><br><span class="cr-muted cr-small">${swatch(String(e.team).toLowerCase())}${esc(e.team)} · ${esc(e.owner)}</span></td><td class="is-num">${e.year}</td><td class="is-num">${avgOf(e.line)}</td><td class="is-num">${e.line?.h || 0}</td><td class="is-num">${e.line?.hr || 0}</td><td class="is-num">${e.titles || 0}</td><td class="is-num">${e.badges || 0}</td></tr>`).join('')}</tbody>
+      </table></div>` : '<p class="cr-muted">Nobody qualifies yet.</p>';
+    } else {
+      const list = rows.flatMap((r) => (r.hof || []).map((h) => ({ ...h, owner: r.owner, uid: r.uid })))
+        .sort((a, b) => (b.titles || 0) - (a.titles || 0) || (b.line?.h || 0) - (a.line?.h || 0));
+      body = list.length ? `<ol class="cr-results cr-hof">${list.map((h) => `<li class="${h.uid === C.uid ? 'is-me' : ''}">
+        <span><strong>${esc(h.playerName)}</strong> <span class="cr-muted">(${esc(h.owner)})</span></span>
+        <span>${h.titles ? `${h.titles} title${h.titles === 1 ? '' : 's'}` : ''}</span>
+        <span class="cr-muted">${h.seasons} season${h.seasons === 1 ? '' : 's'}, last with ${esc(h.team)} · ${avgOf(h.line)}, ${h.line?.h || 0} H, ${h.line?.hr || 0} HR${(h.awards || []).length ? ` · ${esc(h.awards.join(', '))}` : ''} · ${h.badges || 0} badges</span>
+      </li>`).join('')}</ol>` : '<p class="cr-muted">No one has retired a player yet. When you retire yours, he goes here for good.</p>';
+    }
+    $('crGame').innerHTML = `<section class="aces-card cr-card">
+      <div class="cr-row"><h2 class="aces-card-title">${tab === 'active' ? 'Leaderboard' : 'Hall of Fame'}</h2>
+        <button type="button" class="aces-btn is-ghost" id="crBoardBack">Back to career</button></div>
+      <div class="cr-tabs" role="tablist">
+        <button type="button" class="aces-btn${tab === 'active' ? ' is-primary' : ''}" data-tab="active" role="tab" aria-selected="${tab === 'active'}">Active careers</button>
+        <button type="button" class="aces-btn${tab === 'hof' ? ' is-primary' : ''}" data-tab="hof" role="tab" aria-selected="${tab === 'hof'}">Hall of Fame</button>
+      </div>
+      ${tab === 'active' ? `<label class="cr-label" for="crBoardSort">Rank by</label>
+        <span class="aces-select-wrap"><select class="aces-select" id="crBoardSort">${Object.entries(BOARD_SORTS).map(([k, v]) => `<option value="${k}"${k === sort ? ' selected' : ''}>${esc(v.label)}</option>`).join('')}</select></span>` : ''}
+      ${body}
+    </section>`;
+    $('crBoardBack').addEventListener('click', () => (C.career ? renderHub() : renderSetup(C.profile)));
+    $('crGame').querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => { tab = b.dataset.tab; draw(); }));
+    $('crBoardSort')?.addEventListener('change', (e) => { sort = e.target.value; draw(); });
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------------------
 // Event cards
 // ---------------------------------------------------------------------------
 
@@ -1491,6 +1634,7 @@ function eventCard(el, ev, vars, { game = null, ctx = {}, kicker = '', onDone })
     const notes = [runSpecial(ev.special, { game, ctx, vars }), runSpecial(special, { game, ctx, vars })].filter(Boolean);
     if (game) nowTemps.forEach((t) => applyNow(game, t));
     if (game && ctx.teammateId) teammateTemps.forEach((t) => applyNow(game, t, ctx.teammateId));
+    awardBadges();
     const fx = effectsText(ch.effects, !!game, vars);
     el.innerHTML = `<p class="cr-kicker">${esc(kick)}</p>
       <h2 class="aces-card-title">${esc(fillText(ev.title, vars))}</h2>
@@ -1550,6 +1694,19 @@ function runSpecial(name, { game = null, ctx = {}, vars = {} } = {}) {
       c.pitchNext = true;
       c.pitchOut = vars.pitcherId || null;
       return `${vars.pitcher || 'Your pitcher'} won't make it. You're pitching the whole game, with your Pitching rating of ${Math.round(c.ratings.pitch)}.`;
+    case 'sitOut':
+      c.sitNext = true;
+      c.injury = vars.injuryKey || c.injury;
+      return 'You\'ll sit out your next game. After that you\'re good to go.';
+    case 'playHurt':
+      c.injury = vars.injuryKey || c.injury;
+      c.temps = [...(c.temps || []), ...hurtTemps(c.injury)];
+      return `You'll be a little off for the next ${hurtTemps(c.injury)[0].games} games.`;
+    case 'playHurtWorse':
+      c.injury = vars.injuryKey || c.injury;
+      c.temps = [...(c.temps || []), ...hurtTemps(c.injury)];
+      c.sitNext = true;
+      return `You'll sit out your next game, and you'll be a little off for ${hurtTemps(c.injury)[0].games} games.`;
     case 'mascotAway':
       c.mascotAway = true;
       return `${MASCOTS[c.mascot]?.name || 'The mascot'} misses the next game.`;
@@ -1685,6 +1842,7 @@ function startDrill(k) {
   if (k === 'bases') return drillBases();
   if (k === 'vibes') return drillVibes();
   if (k === 'bullpen') return drillBullpen();
+  if (k === 'eye') return drillEye();
   const reps = k === 'cage' ? 5 : 3;
   // Harder as the skill gets better: faster needle, smaller green.
   const tune = drillLevel(k);
@@ -1792,6 +1950,74 @@ function drillVibes() {
     tapped = true;
     const b = $('crChat').querySelector('.cr-bubble');
     if (b) b.classList.add(deck[i].good ? 'is-good' : 'is-bad');
+  });
+}
+
+// Batting eye: watch the pitch, call Ball or Strike before it lands. Right and early scores best.
+function drillEye() {
+  const tune = drillLevel('eye');
+  const N = 6;
+  let rep = 0;
+  let total = 0;
+  drillShell('eye', `
+    <svg class="cr-pitch" id="crPitch" viewBox="0 0 330 160" role="img" aria-label="The pitch">
+      <rect x="270" y="122" width="32" height="12" rx="2" class="cr-mat"/>
+      <circle id="crShadow" cx="0" cy="0" r="6" class="cr-shadow" visibility="hidden"/>
+      <circle id="crBall" cx="${REL.x}" cy="${REL.y}" r="6" class="cr-ball"/>
+      <text x="286" y="154" text-anchor="middle" class="cr-svgtext">plate</text>
+    </svg>
+    <p class="cr-msg" id="crMsg" aria-live="polite">${N} pitches. Call it before it lands.</p>
+    <div class="cr-eye">
+      <button type="button" class="aces-btn cr-swing" id="crBallBtn" disabled>Ball</button>
+      <button type="button" class="aces-btn cr-swing" id="crStrikeBtn" disabled>Strike</button>
+    </div>
+    <button type="button" class="aces-btn is-primary cr-swing" id="crSwing">Pitch</button>`);
+  const callBtns = (on) => { $('crBallBtn').disabled = !on; $('crStrikeBtn').disabled = !on; };
+  const call = (strike) => {
+    const pc = C.pitch;
+    if (!pc?.live) return;
+    pc.live = false;
+    cancelAnimationFrame(pc.raf);
+    const ms = performance.now() - pc.t0;
+    const right = strike === pc.strike;
+    const sc = eyeScore(right, ms, tune.flightMs);
+    total += sc;
+    endPitch(right ? `${pc.strike ? 'Strike' : 'Ball'}. ${sc >= 0.9 ? 'Great eye.' : sc >= 0.6 ? 'Good call.' : 'Right, but late.'}` : `Nope, that was a ${pc.strike ? 'strike' : 'ball'}.`);
+  };
+  const endPitch = (line) => {
+    callBtns(false);
+    rep += 1;
+    C.pitch = null;
+    if (rep >= N) {
+      $('crMsg').textContent = line;
+      $('crSwing').disabled = true;
+      setTimeout(() => finishDrill('eye', total / N, `${Math.round((total / N) * 100)}% of a perfect eye.`), 700);
+      return;
+    }
+    $('crMsg').textContent = `${line} Pitch ${rep + 1} of ${N}.`;
+    $('crSwing').disabled = false;
+  };
+  $('crBallBtn').addEventListener('click', () => call(false));
+  $('crStrikeBtn').addEventListener('click', () => call(true));
+  $('crSwing').addEventListener('click', () => {
+    if (C.pitch) return;
+    const p = rollPitch(20);   // about half strikes
+    const fx = (Math.random() - 0.5) * 44;
+    const fy = (Math.random() - 0.5) * 18;
+    C.pitch = { ...p, to: LAND[p.land], fx, fy, live: true, t0: performance.now(), raf: 0 };
+    $('crShadow').setAttribute('visibility', 'hidden');
+    $('crSwing').disabled = true;
+    $('crMsg').textContent = '';
+    callBtns(true);
+    const frame = (now) => {
+      const pc = C.pitch;
+      if (!pc?.live) return;
+      const ms = now - pc.t0;
+      drawPitch(ms * (TIMING.flightMs / tune.flightMs));   // same picture, at this level's speed
+      if (ms >= tune.flightMs) { pc.live = false; endPitch(`Too late. That was a ${pc.strike ? 'strike' : 'ball'}.`); return; }
+      pc.raf = requestAnimationFrame(frame);
+    };
+    C.pitch.raf = requestAnimationFrame(frame);
   });
 }
 
@@ -1911,6 +2137,11 @@ if (!user) {
   } catch (err) {
     console.error(err);
   }
+  C.ownerName = profile?.displayName || profile?.name || user.displayName || 'Member';
+  if (C.career && !C.career.playerId) {   // retired, no new player yet
+    C.hof = C.career.hof || [];
+    C.career = null;
+  }
   if (!C.pool?.players?.length) {
     $('crSetup').innerHTML = '<section class="aces-card cr-card"><p class="aces-empty">Career Mode needs this season\'s rosters. Check back once rosters are set.</p></section>';
     show('crSetup');
@@ -1920,6 +2151,7 @@ if (!user) {
     if (C.career) {
       const c = C.career;
       c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
+      c.badges ??= []; c.injury ??= null; c.sitNext ??= false; c.hof ??= [];
       c.chains ??= {}; c.vars ??= {}; c.mascot ??= ''; c.skillPts ??= {}; c.playoffs ??= null; c.titles ??= 0;
       c.pregame ??= null; c.subsUsed ??= [];
       c.off ??= null; c.league ??= null; c.lastStandings ??= []; c.mods ??= {}; c.rival ??= ''; c.awards ??= [];

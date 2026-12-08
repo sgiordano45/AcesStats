@@ -510,6 +510,22 @@ export const CAREER_EVENTS = [
     ]
   },
 
+  // ---------- INJURIES (queued by the page after a game; see INJURIES in js/domain/sim-career.js) ----------
+
+  {
+    id: 'nagging-injury',
+    phase: 'injury',
+    title: 'Something Doesn\'t Feel Right',
+    text: '{injury}. You felt it {felt}, and it\'s still barking the next morning.',
+    choices: [
+      { label: 'Sit out the next game', result: 'Ice, rest, and more stretching than you\'ve done in years.', effects: { special: 'sitOut' } },
+      { label: 'Play through it', outcomes: [
+        { weight: 3, result: 'It holds up, mostly. You\'ll feel it for a few games.', effects: { special: 'playHurt' } },
+        { weight: 1, result: 'It grabs on your first swing in warmups. You\'ll have to sit the next one, and it lingers after that.', effects: { special: 'playHurtWorse' } }
+      ] }
+    ]
+  },
+
   // ---------- PRE-GAME (captains) ----------
 
   {
@@ -638,3 +654,6 @@ export const CAREER_EVENTS = [
 // rainout            - your next game moves to the end of the schedule
 // acesDome           - the Aces Dome opens: a winter season (10 games, indoors) joins the calendar
 // youPitch           - your regular pitcher misses this game and you pitch all of it
+// sitOut             - injured: sit out the next game (simmed without you)
+// playHurt           - injured: play through it, with a small dip for a few games
+// playHurtWorse      - injured: the dip, and you sit out the next game anyway
