@@ -237,7 +237,7 @@ export const HELP_SECTIONS = [
   "id": "career-mode",
   "title": "Career Mode",
   "icon": "gamepad",
-  "audience": "admin",
+  "audience": null,
   "intro": "Backyard Aces Softball's Career Mode: play as yourself on a real Aces team, swing for your own at-bats, and build a career season after season.",
   "topics": [
    {

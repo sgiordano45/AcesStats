@@ -74,6 +74,9 @@ const LEAGUE = [
   { page: 'sim', href: 'sim.html', title: 'Backyard Aces Softball', icon: 'play', badge: 'New',
     text: 'Draft nine real Aces against a computer manager and play seven innings at Senior Field, weather and ground rules included.',
     facts: ['Seven managers to beat', 'Your record and pennants'] },
+  { page: 'sim-career', href: 'sim-career.html', title: 'Career Mode', icon: 'play', badge: 'New', signIn: true,
+    text: 'Play your own Aces career: swing for your at-bats, train between games, and chase titles season after season.',
+    facts: ['Summer, fall and offseason', 'Leaderboard and Hall of Fame'] },
   { page: 'aces-23-0', href: 'aces-23-0.html', title: 'Aces 23-0', icon: 'shuffle', badge: 'Challenge',
     text: 'Spin a season and team, draft four hitters and a pitcher, and try to go 23-0.',
     facts: ['Play any time'] }
