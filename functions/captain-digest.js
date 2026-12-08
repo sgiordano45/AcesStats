@@ -444,6 +444,12 @@ exports.sendCaptainDigest = functions
   .schedule('52 8 * * 2')
   .timeZone('America/New_York')
   .onRun(async () => {
+    // No milestone email while the site is in offseason mode (admin Phase switch).
+    const cfg = await db().doc('siteConfig/current').get();
+    if (cfg.exists && cfg.data().phase === 'offseason') {
+      console.log('[captainDigest] Site is in offseason, skipping');
+      return null;
+    }
     await runCaptainDigest();
     return null;
   });

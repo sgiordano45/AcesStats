@@ -144,7 +144,7 @@ const PHASE_LABELS = { [PHASES.REGULAR]: 'Regular season', [PHASES.PLAYOFFS]: 'P
 const PHASE_EFFECTS = {
   [PHASES.REGULAR]: 'Projections and Clinching come back to the menu and the home page shows the playoff race links.',
   [PHASES.PLAYOFFS]: 'Projections and Clinching leave the menu, Championship preview can be switched on, and the home page shows the current playoff round. Standings are not affected.',
-  [PHASES.OFFSEASON]: 'The season is treated as finished across the site: the home page shows final standings and the offseason sections, Year in review and Wrapped appear, and stat pages stop defaulting to this season.'
+  [PHASES.OFFSEASON]: 'The season is treated as finished across the site: the home page shows final standings and the offseason sections, Year in review and Wrapped appear, stat pages stop defaulting to this season, and the Tuesday milestone email to captains and staff stops.'
 };
 
 function renderStatus(ctx, info) {
