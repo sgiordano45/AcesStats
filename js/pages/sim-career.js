@@ -257,22 +257,25 @@ function todayLine(b) {
 // ---------------------------------------------------------------------------
 
 function renderSetup(profile) {
-  const players = [...C.pool.players].sort((a, b) => String(a.team).localeCompare(String(b.team)) || a.name.localeCompare(b.name));
-  const linked = players.find((p) => profile?.linkedPlayer && p.name === profile.linkedPlayer);
+  const byTeam = (a, b) => String(a.team).localeCompare(String(b.team)) || a.name.localeCompare(b.name);
+  const players = [...C.pool.players].sort(byTeam);
+  const prev = [...(C.prevPicks || [])].sort(byTeam);
+  const prevLabel = C.prevSeason ? C.prevSeason.split('-').reverse().map((w) => capWords(w)).join(' ') : '';
+  const linked = [...players, ...prev].find((p) => profile?.linkedPlayer && p.name === profile.linkedPlayer);
   let pick = linked || players[0];
-  let team = String(pick.team).toLowerCase();
+  // His team, if it's in the league this season; else the first team.
+  const teamFor = (p) => { const k = String(p.team).toLowerCase(); return teamKeys().includes(k) ? k : teamKeys()[0]; };
+  let team = teamFor(pick);
   const groups = new Map();
-  for (const p of players) {
-    const t = capWords(String(p.team).toLowerCase());
-    if (!groups.has(t)) groups.set(t, []);
-    groups.get(t).push(p);
-  }
+  const add = (label, p) => { if (!groups.has(label)) groups.set(label, []); groups.get(label).push(p); };
+  for (const p of players) add(capWords(String(p.team).toLowerCase()), p);
+  for (const p of prev) add(`${prevLabel}: ${capWords(String(p.team).toLowerCase())}`, p);
 
   const draw = () => {
     $('crSetup').innerHTML = `
       <section class="aces-card cr-card">
         <h2 class="aces-card-title">Start your career</h2>
-        <p class="cr-muted">${linked ? 'You start as yourself, or pick anyone from this season.' : 'Pick any player from this season to play as.'} Starting ratings come from his real stats.</p>
+        <p class="cr-muted">${linked ? 'You start as yourself, or pick anyone from this season or last.' : 'Pick any player from this season or last to play as.'} Starting ratings come from his real stats${prev.length ? ` (${esc(prevLabel)} for guys who aren't on a team this season)` : ''}.</p>
         <label class="cr-label" for="crPlayer">Play as</label>
         <span class="aces-select-wrap"><select class="aces-select" id="crPlayer">
           ${[...groups].map(([t, ps]) => `<optgroup label="${esc(t)}">${ps.map((p) => `<option value="${esc(p.id)}"${p.id === pick.id ? ' selected' : ''}>${esc(p.name)}${linked && p.id === linked.id ? ' (you)' : ''}</option>`).join('')}</optgroup>`).join('')}
@@ -288,13 +291,14 @@ function renderSetup(profile) {
       </section>`;
     $('crPlayer').addEventListener('change', (e) => {
       pick = C.byId.get(e.target.value) || pick;
-      team = String(pick.team).toLowerCase();
+      team = teamFor(pick);
       draw();
     });
     $('crSetup').querySelectorAll('[data-team]').forEach((b) => b.addEventListener('click', () => { team = b.dataset.team; draw(); }));
     $('crStart').addEventListener('click', async () => {
       $('crStart').disabled = true;
       C.career = newCareer({ player: pick, team, teamName: capWords(team) });
+      C.career.base = plainPlayer(pick);
       C.career.hof = C.hof || [];
       startSeason();
       await save();
@@ -2240,6 +2244,27 @@ if (!user) {
   } else {
     C.pool.league = C.pool.league?.est ? C.pool.league : reviveLeague(C.pool.league);
     C.byId = new Map(C.pool.players.map((p) => [p.id, p]));
+    // Last season's players who aren't on this season's rosters can be picked too
+    // (rated from last season's stats). They don't fill out the league's teams.
+    C.prevPicks = [];
+    C.prevSeason = C.pool.seasons?.[C.pool.seasons.indexOf(C.pool.seasonId) + 1] || null;
+    if (C.prevSeason && C.pool.buildTeam) {
+      for (const entry of (C.pool.teams || []).filter((t) => t.seasonId === C.prevSeason)) {
+        let ps = [];
+        try { ps = C.pool.buildTeam(entry) || []; } catch (err) { console.warn('[career] last season', err); }
+        for (const p of ps) {
+          if (!p?.id || C.byId.has(p.id)) continue;
+          C.byId.set(p.id, p);
+          C.prevPicks.push(p);
+        }
+      }
+    }
+    // A career keeps a copy of its own player, so it still loads after the rosters change.
+    if (C.career?.playerId) {
+      const c = C.career;
+      if (C.byId.has(c.playerId)) { if (!c.base) c.base = plainPlayer(C.byId.get(c.playerId)); }
+      else if (c.base) C.byId.set(c.playerId, c.base);
+    }
     if (C.career) {
       const c = C.career;
       c.seen ??= []; c.temps ??= []; c.flags ??= {}; c.mood ??= 0; c.skip ??= 0; c.vibes ??= 0; c.vibesClock ??= 0;
