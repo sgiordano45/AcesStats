@@ -106,6 +106,11 @@ function ensureLeague() {
   return c.league;
 }
 
+// The Sofa Kings in Career Mode: hitters at 75% of the model (Backyard Aces Softball uses 85%).
+const KINGS = 'sofa kings';
+const KINGS_SHARE = 0.75;
+const careerKings = () => (C.pool.bossAt ? C.pool.bossAt(KINGS_SHARE) : C.pool.boss || []).map((p) => plainPlayer({ ...p, team: BOSS.name }));
+
 /** A player safe to save (no Sets). */
 const plainPlayer = (p) => {
   const { edited, ...rest } = p;
@@ -519,7 +524,8 @@ function rosterOf(key) {
 function sideFor(key, { mine = false, late = false, ids: given = null, extra = [] } = {}) {
   const c = C.career;
   const roster = [...rosterOf(key), ...extra];
-  let ids = given ? [...given] : showUp(roster);
+  // The Sofa Kings never miss a game.
+  let ids = given ? [...given] : key === KINGS ? roster.map((p) => p.id) : showUp(roster);
   if (mine && !ids.includes(c.playerId)) ids = [c.playerId, ...ids];
   const ps = ids.map((id) => roster.find((p) => p.id === id)).filter(Boolean);
   // Late (500 unread): he's on the roster but not in the lineup or the field until the 2nd inning.
@@ -1519,7 +1525,8 @@ function doDraft() {
   const res = runOffseason({
     teams, standings, careerId: c.playerId, careerDeclared: !!o.declared, redraft: !!o.redraft,
     stripTopPick: o.stripTopPick, expansion: o.expansion ? (o.expansionName || true) : null, year: c.year * 2 + (stop().key === 'long' ? 1 : 0),
-    away
+    away,
+    locked: teams[KINGS] ? [KINGS] : []
   });
   // Who's away now: back ones leave the list; everyone else gets another offseason older, and
   // after OFFSEASON.comeback.maxAway he's gone for good. This year's departures (real players only) join it.
@@ -1820,11 +1827,12 @@ function runSpecial(name, { game = null, ctx = {}, vars = {} } = {}) {
       return 'Every other team\'s Speed is down 5 from now on.';
     case 'addSofaKings': {
       const lg = ensureLeague();
-      const kings = (C.pool.boss || []).map((p) => plainPlayer({ ...p, team: BOSS.name }));
-      if (!kings.length || lg.rosters['sofa kings']) return '';
-      lg.rosters['sofa kings'] = kings.map((p) => p.id);
+      const kings = careerKings();
+      if (!kings.length || lg.rosters[KINGS]) return '';
+      lg.rosters[KINGS] = kings.map((p) => p.id);
       kings.forEach((p) => { lg.extra[p.id] = p; });
-      lg.colors['sofa kings'] = BOSS.color;
+      lg.colors[KINGS] = BOSS.color;
+      c.kingsShare = KINGS_SHARE;
       return 'The Sofa Kings are on next season\'s schedule.';
     }
     case 'superTeam':
@@ -2258,6 +2266,13 @@ if (!user) {
           C.prevPicks.push(p);
         }
       }
+    }
+    // Careers whose Sofa Kings joined at 85%: re-rate them to Career Mode's 75% (same players, same ids).
+    if (C.career?.league?.rosters?.[KINGS] && C.career.kingsShare !== KINGS_SHARE) {
+      const lg = C.career.league;
+      const fresh = new Map(careerKings().map((p) => [p.id, p]));
+      for (const id of lg.rosters[KINGS]) if (fresh.has(id) && lg.extra[id]) lg.extra[id] = fresh.get(id);
+      C.career.kingsShare = KINGS_SHARE;
     }
     // A career keeps a copy of its own player, so it still loads after the rosters change.
     if (C.career?.playerId) {

@@ -432,8 +432,8 @@ const SOFA_NAMES = ['Lazy Boy', 'The Recliner', 'Loveseat', 'Ottoman', 'Futon', 
 const SOFA_SLOTS = ['C', '1B', '2B', '3B', 'SS', 'LF', 'CF', 'RF'];
 
 /** One Sofa King's ratings from the model player's season line and ratings. */
-export function sofaKingRatings(line, modelRatings, league) {
-  const k = BOSS.share;
+export function sofaKingRatings(line, modelRatings, league, { share = BOSS.share } = {}) {
+  const k = share;
   const scaled = { ...line, h: line.h * k, d: line.d * k, t: line.t * k, hr: line.hr * k, r: line.r * k };
   const r = computedRatings(scaled, { slots: ['LF'], wild: null }, league);
   const edge = (v) => Math.round(SCALE.AVG + k * ((Number(v) || SCALE.AVG) - SCALE.AVG));
@@ -451,10 +451,11 @@ const percentile = (vals, q) => {
  * @param {object[]} players  the season pool (for the pitching percentile)
  * @param {object} league
  * @param {{ line, ratings }} model  the model player's season line and ratings
+ * @param {{ share?: number }} [opts]  how much of the model each hitter is (default BOSS.share)
  */
-export function buildSofaKings(players, league, model) {
+export function buildSofaKings(players, league, model, { share = BOSS.share } = {}) {
   const bat = model?.line?.ab > 0
-    ? sofaKingRatings(model.line, model.ratings, league)
+    ? sofaKingRatings(model.line, model.ratings, league, { share })
     : { contact: 65, power: 65, speed: 65, range: 60, arm: 60, pitch: DEFAULTS.nonPitcher };
   const pitched = players.filter((p) => p.line?.ip > 0).map((p) => p.ratings.pitch);
   const pitch = percentile(pitched, BOSS.pitchPct) ?? 60;

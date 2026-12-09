@@ -85,6 +85,7 @@ export async function loadSimPool(seasonId) {
     model = doc ? { line: seasonLine(doc, sid), ratings: saved.players?.[BOSS.model] || {} } : null;
   }
   const boss = buildSofaKings(players, league, model);
+  const bossAt = (share) => buildSofaKings(players, league, model, { share });   // Career Mode: 75%
 
   // Full teams: every season's teams, built on demand.
   const rosterEntries = {};
@@ -105,7 +106,7 @@ export async function loadSimPool(seasonId) {
   // hits, fewer extra-base hits, more of them doubles), not the fall's.
   const summerId = ids.filter((id) => /summer/i.test(id)).sort((a, b) => seasonSortKey(b) - seasonSortKey(a))[0];
   const summerLeague = summerId ? seasonLeague(statDocs, summerId) : null;
-  return { seasonId: sid, seasons: ids, players, league, summerLeague, boss, teams, buildTeam, savedAt, savedBy: saved.updatedBy || '' };
+  return { seasonId: sid, seasons: ids, players, league, summerLeague, boss, bossAt, teams, buildTeam, savedAt, savedBy: saved.updatedBy || '' };
 }
 
 const normBats = (v) => {

@@ -221,12 +221,14 @@ export function runDraft({ teams, pool, order, targets, snake = false, random = 
  *                                     (or pass a name); it picks first each round
  * @param {number}  [args.year]        career season number, for rookie ids
  * @param {object[]} [args.away]       real players who left in earlier offseasons (could come back)
+ * @param {string[]} [args.locked]     teams that sit the offseason out (the Sofa Kings): nobody
+ *                                     leaves, enters the FA draft or gets redrafted, and they don't pick
  * @returns {{ teams, picks, retired, faEntrants, returned, rookies, careerTeam, careerPick, redraft }}
  */
-export function runOffseason({ teams, standings, careerId, careerDeclared = false, redraft = false, stripTopPick = null, expansion = null, year = 1, away = [], random = Math.random }) {
-  const order = draftOrder(standings, { stripTopPick });
+export function runOffseason({ teams, standings, careerId, careerDeclared = false, redraft = false, stripTopPick = null, expansion = null, year = 1, away = [], locked = [], random = Math.random }) {
+  const order = draftOrder(standings, { stripTopPick }).filter((t) => !locked.includes(t));
   const targets = Object.fromEntries(Object.entries(teams).map(([t, ps]) => [t, ps.length]));
-  const keep = [careerId];
+  const keep = [careerId, ...locked.flatMap((t) => (teams[t] || []).map((p) => p.id))];
   const taken = new Set(allPlayers(teams).map(({ p }) => p.name));
   const working = cloneTeams(teams);
 
@@ -256,8 +258,8 @@ export function runOffseason({ teams, standings, careerId, careerDeclared = fals
   let faEntrants = [];
   if (redraft) {
     // Everyone back in the pool; snake draft so it stays fair.
-    pool = allPlayers(working).map(({ team, p }) => ({ player: p, from: team }));
-    for (const t of Object.keys(working)) working[t] = [];
+    pool = allPlayers(working).filter(({ team }) => !locked.includes(team)).map(({ team, p }) => ({ player: p, from: team }));
+    for (const t of Object.keys(working)) if (!locked.includes(t)) working[t] = [];
   } else {
     const range = expansionSize ? OFFSEASON.expansion.faEntrants : OFFSEASON.faEntrants;
     faEntrants = chooseFaEntrants(working, { random, keep, ...range });
