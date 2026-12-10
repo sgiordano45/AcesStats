@@ -366,6 +366,7 @@ export function bwarForSeason(records, { runsPerGame = null, weights = BWAR_WEIG
 //   R/PA+  = 100 x R / xR,   xR  = sum(PA x lgR/PA)          every season
 //   OPS+   = 100 x (OB / xOB + TB / xTB - 1)                 full hit types only
 //            OB = H + BB, xOB = sum(PA x lgOBP), xTB = sum(AB x lgSLG)
+//            floored at 0 (the formula can go negative for a very weak line)
 // League rates count every batter that season, subs included. lgSLG only
 // counts rows with full hit types (season-ids.js hasCompleteHitTypes).
 
@@ -420,7 +421,7 @@ export function plusStats(record = {}) {
     baPlus: xH > 0 ? (100 * c.hits) / xH : null,
     rpaPlus: xR > 0 ? (100 * c.runs) / xR : null,
     opsPlus: record.hasHitTypes && xOB > 0 && xTB > 0
-      ? 100 * ((c.hits + c.walks) / xOB + totalBases(c) / xTB - 1)
+      ? Math.max(0, 100 * ((c.hits + c.walks) / xOB + totalBases(c) / xTB - 1))
       : null
   };
 }

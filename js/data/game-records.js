@@ -101,6 +101,6 @@ export function teamRecords(games) {
     { title: 'Biggest wins', icon: 'trending-up', ...topEntries(wins, (s) => s.rf - s.ra), note: 'run margin' },
     { title: 'Most combined runs', icon: 'flame', ...topEntries(games.map((g) => ({ ...g, team: g.home, teamKey: g.homeKey, opp: g.away, oppKey: g.awayKey, rf: g.homeScore, ra: g.awayScore, both: true })), (g) => g.homeScore + g.awayScore) },
     { title: 'Most runs in a loss', icon: 'trending-down', ...topEntries(sides.filter((s) => !s.won && s.result !== 'tie'), (s) => s.rf) },
-    { title: 'Fewest runs allowed in a win', icon: 'shield', ...topEntries(wins, (s) => s.ra, { ascending: true }) }
+    { title: 'Fewest runs scored in a win', icon: 'shield', ...topEntries(wins, (s) => s.rf, { ascending: true }) }
   ];
 }
