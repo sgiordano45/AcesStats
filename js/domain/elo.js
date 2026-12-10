@@ -18,6 +18,9 @@
 //   Between seasons, each rating is pulled 40% of the way back to 1500, since
 //   rosters change through the drafts. A team new to the league starts at 1500.
 //   Regular-season and playoff games count; forfeits and unscored games don't.
+//   Games against a guest team (HIDDEN_TEAMS: the old Kings, as teams.html and
+//   the standings leave out) count, but the guest team itself is never listed:
+//   seasonWeeks and seasonPeaks rank and return Aces teams only.
 
 import { normalizeGames, isDecided } from './standings.js';
 import { seasonSortKey } from './season-ids.js';
@@ -30,6 +33,9 @@ export const ELO = Object.freeze({
   CARRY: 0.6,        // share of a team's distance from 1500 kept into the next season
   MOV: true          // margin-of-victory multiplier
 });
+
+export const HIDDEN_TEAMS = new Set(['kings']);
+const shown = (map) => new Map([...map].filter(([t]) => !HIDDEN_TEAMS.has(t)));
 
 const key = (team) => String(team || '').toLowerCase().trim();
 
@@ -130,9 +136,10 @@ export function seasonWeeks(elo, seasonId) {
   return weeks;
 
   function close(w) {
-    const ranks = new Map([...w.after].sort((a, b) => b[1] - a[1]).map(([t], i) => [t, i + 1]));
-    const change = new Map([...w.after].map(([t, r]) => [t, r - (w.before.get(t) ?? r)]));
-    return { week: w.week, endKey: w.endKey, ratings: w.after, ranks, change, games: w.games };
+    const after = shown(w.after);
+    const ranks = new Map([...after].sort((a, b) => b[1] - a[1]).map(([t], i) => [t, i + 1]));
+    const change = new Map([...after].map(([t, r]) => [t, r - (w.before.get(t) ?? r)]));
+    return { week: w.week, endKey: w.endKey, ratings: after, ranks, change, games: w.games };
   }
 }
 
@@ -149,5 +156,5 @@ export function seasonPeaks(elo) {
       e.games++;
     }
   }
-  return [...out.values()].filter((e) => e.games > 0);
+  return [...out.values()].filter((e) => e.games > 0 && !HIDDEN_TEAMS.has(e.team));
 }

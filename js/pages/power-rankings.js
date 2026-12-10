@@ -14,7 +14,7 @@
 import { initPage, pageReady, showPageState, showPageError, siteUrl } from '../core/app.js';
 import { getDisplaySeasonId } from '../core/config.js';
 import { loadElo } from '../data/elo-history.js';
-import { seasonWeeks, seasonPeaks, ELO } from '../domain/elo.js';
+import { seasonWeeks, seasonPeaks, ELO, HIDDEN_TEAMS } from '../domain/elo.js';
 import { lineChart, wireLineChart } from '../ui/line-chart.js';
 import { escapeHtml as esc } from '../ui/format.js';
 import { icon } from '../ui/icons.js';
@@ -98,7 +98,7 @@ function renderChart() {
 function renderUpsets() {
   const end = P.weeks[P.week].endKey;
   const list = P.elo.games
-    .filter((g) => g.seasonId === P.season && g.dateKey <= end && g.result !== 'tie')
+    .filter((g) => g.seasonId === P.season && g.dateKey <= end && g.result !== 'tie' && !HIDDEN_TEAMS.has(g.homeKey) && !HIDDEN_TEAMS.has(g.awayKey))
     .map((g) => ({ g, chance: g.result === 'home' ? g.homeChance : 1 - g.homeChance }))
     .filter((x) => x.chance < 0.5)
     .sort((a, b) => a.chance - b.chance)

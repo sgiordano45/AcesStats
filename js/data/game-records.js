@@ -15,6 +15,7 @@ import { statIdOf } from '../domain/player-id.js';
 import { parseStatSeasonId, seasonSortKey, hasCompleteHitTypes } from '../domain/season-ids.js';
 import { toDateKey } from '../domain/dates.js';
 import { formatPlayerName } from '../ui/format.js';
+import { HIDDEN_TEAMS } from '../domain/elo.js';
 
 export const GAME_RECORDS_FROM = '2025-summer';
 
@@ -94,12 +95,12 @@ export function teamRecords(games) {
   const sides = games.flatMap((g) => [
     { ...g, team: g.home, teamKey: g.homeKey, opp: g.away, oppKey: g.awayKey, rf: g.homeScore, ra: g.awayScore, won: g.result === 'home' },
     { ...g, team: g.away, teamKey: g.awayKey, opp: g.home, oppKey: g.homeKey, rf: g.awayScore, ra: g.homeScore, won: g.result === 'away' }
-  ]);
+  ]).filter((s) => !HIDDEN_TEAMS.has(s.teamKey));   // games against a guest team count; the guest team isn't listed
   const wins = sides.filter((s) => s.won);
   return [
     { title: 'Most runs by a team', icon: 'activity', ...topEntries(sides, (s) => s.rf) },
     { title: 'Biggest wins', icon: 'trending-up', ...topEntries(wins, (s) => s.rf - s.ra), note: 'run margin' },
-    { title: 'Most combined runs', icon: 'flame', ...topEntries(games.map((g) => ({ ...g, team: g.home, teamKey: g.homeKey, opp: g.away, oppKey: g.awayKey, rf: g.homeScore, ra: g.awayScore, both: true })), (g) => g.homeScore + g.awayScore) },
+    { title: 'Most combined runs', icon: 'flame', ...topEntries(games.filter((g) => !HIDDEN_TEAMS.has(g.homeKey) && !HIDDEN_TEAMS.has(g.awayKey)).map((g) => ({ ...g, team: g.home, teamKey: g.homeKey, opp: g.away, oppKey: g.awayKey, rf: g.homeScore, ra: g.awayScore, both: true })), (g) => g.homeScore + g.awayScore) },
     { title: 'Most runs in a loss', icon: 'trending-down', ...topEntries(sides.filter((s) => !s.won && s.result !== 'tie'), (s) => s.rf) },
     { title: 'Fewest runs scored in a win', icon: 'shield', ...topEntries(wins, (s) => s.rf, { ascending: true }) }
   ];
