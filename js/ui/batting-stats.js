@@ -85,6 +85,9 @@ const allHitTypes = (rows) => rows.length > 0 && rows.every(r => r.hasHitTypes);
 const anyHitTypes = (rows) => rows.some(r => r.hasHitTypes);
 const hasAdjusted = (rows) => rows.some(r => r.xH > 0);
 const plus = (v) => (v === null || v === undefined ? '-' : String(Math.round(v)));
+// + stats on sub-only rows show a dash: one sub game is too few to read. Sub
+// games still count in the league rates and in combined (career) rows.
+const notSub = (fn) => (r) => (r.sub ? null : fn(r));
 // Team-seasons without complete hit types (season-ids.js) show a dash, not a misleading 0 or SLG.
 const ht = (fn) => (r) => (r.hasHitTypes ? fn(r) : null);
 
@@ -135,11 +138,11 @@ export function battingTableConfig({ id = '', omit = [], lead = [], sort = null,
       { key: 'OPS', label: 'OPS', title: 'OBP + SLG (2026 Fall on)', type: 'rate', value: ht(r => (r.atBats ? line(r).ops : null)), format: avg, when: showHit },
       { key: 'RPA', label: 'R/PA', title: 'Runs per plate appearance', type: 'rate', value: r => (r.atBats + r.walks ? line(r).runsPerPA : null), format: avg },
       { key: 'BAp', label: 'BA+', title: 'Batting average against the league that season (100 = league average)', type: 'rate',
-        value: r => plusStats(r).baPlus, format: plus, when: hasAdjusted },
+        value: notSub(r => plusStats(r).baPlus), format: plus, when: hasAdjusted },
       { key: 'RPAp', label: 'R/PA+', title: 'Runs per PA against the league that season (100 = league average)', type: 'rate',
-        value: r => plusStats(r).rpaPlus, format: plus, when: hasAdjusted },
+        value: notSub(r => plusStats(r).rpaPlus), format: plus, when: hasAdjusted },
       { key: 'OPSp', label: 'OPS+', title: 'OPS against the league that season (100 = league average; 2026 Fall on)', type: 'rate',
-        value: ht(r => plusStats(r).opsPlus), format: plus, when: (rows) => showHit(rows) && hasAdjusted(rows) },
+        value: notSub(ht(r => plusStats(r).opsPlus)), format: plus, when: (rows) => showHit(rows) && hasAdjusted(rows) },
       { key: 'BPI', label: 'AcesBPI', type: 'rate', qualifiedOnly: false, value: r => r.acesBPI, format: v => fmtRate(v) },
       { key: 'bWAR', label: 'bWAR', type: 'rate', qualifiedOnly: false, value: r => r.bwar, format: v => fmtRate(v) },
       { key: 'sub', label: 'Sub', type: 'text', shade: false, value: r => (r.sub ? 'Yes' : ''), format: v => v || '' }

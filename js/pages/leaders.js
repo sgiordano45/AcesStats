@@ -106,9 +106,9 @@ function battingCategories() {
     { title: 'Walks', icon: 'user-check', value: (r) => r.walks },
     { title: 'Batting average', icon: 'percent', value: (r) => (r.atBats ? battingLine(r).avg : null), format: avg, ...qualified },
     { title: 'On-base %', icon: 'chart-bar', value: (r) => (pa(r) ? battingLine(r).obp : null), format: avg, ...qualified },
-    { title: 'BA+', icon: 'scale', value: (r) => plusStats(r).baPlus, format: plusFmt, ...qualified,
+    { title: 'BA+', icon: 'scale', value: (r) => (r.sub ? null : plusStats(r).baPlus), format: plusFmt, ...qualified,
       note: `${qualified.note} \u00b7 100 = league average that season` },
-    { title: 'R/PA+', icon: 'scale', value: (r) => plusStats(r).rpaPlus, format: plusFmt, ...qualified,
+    { title: 'R/PA+', icon: 'scale', value: (r) => (r.sub ? null : plusStats(r).rpaPlus), format: plusFmt, ...qualified,
       note: `${qualified.note} \u00b7 100 = league average that season` },
     career
       ? { title: 'AcesBPI (average)', icon: 'star', value: (r) => r.avgBPI, format: (v) => fmtRate(v), ...qualified }
@@ -127,7 +127,7 @@ function battingCategories() {
       withNote({ title: 'RBI', icon: 'handshake', value: tracked((r) => r.rbi) }),
       withNote({ title: 'Slugging', icon: 'trending-up', value: tracked((r) => (r.atBats ? battingLine(r).slg : null)), format: avg, ...qualified }),
       withNote({ title: 'OPS', icon: 'zap', value: tracked((r) => (r.atBats ? battingLine(r).ops : null)), format: avg, ...qualified }),
-      withNote({ title: 'OPS+', icon: 'scale', value: tracked((r) => plusStats(r).opsPlus), format: plusFmt, ...qualified })
+      withNote({ title: 'OPS+', icon: 'scale', value: tracked((r) => (r.sub ? null : plusStats(r).opsPlus)), format: plusFmt, ...qualified })
     );
   }
   return cats;
