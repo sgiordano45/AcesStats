@@ -82,6 +82,18 @@ function teamOptions(selected) {
     .map((t) => `<option value="${esc(t.key)}"${t.key === selected ? ' selected' : ''}>${esc(capWords(t.team))}</option>`).join('')}</optgroup>`).join('');
 }
 
+/**
+ * A team's pitcher choices: anyone on the roster, the ones who pitched that
+ * season first (best pitching rating first), with their rating and ERA.
+ */
+function pitcherOptions(entry, selected = '') {
+  if (!entry) return '';
+  const ps = S.pool.buildTeam(entry);
+  const era = (l) => (l?.ip > 0 ? `, ${((l.ra * 7) / l.ip).toFixed(2)} ERA in ${Math.round(l.ip)} IP` : '');
+  const sorted = [...ps].sort((a, b) => (b.line?.ip > 0) - (a.line?.ip > 0) || b.ratings.pitch - a.ratings.pitch || a.name.localeCompare(b.name));
+  return `<option value="">Best available</option>${sorted.map((p) => `<option value="${esc(p.id)}"${p.id === selected ? ' selected' : ''}>${esc(p.name)} (PIT ${p.ratings.pitch}${era(p.line)})</option>`).join('')}`;
+}
+
 function renderSetup() {
   show('arSetup');
   const prev = S.setup || {};
@@ -99,6 +111,10 @@ function renderSetup() {
           <span class="aces-select-wrap"><select class="aces-select" id="arYou">${teamOptions(mineKey)}</select></span></div>
         <div class="aces-field"><label class="aces-label" for="arOpp">Opponent</label>
           <span class="aces-select-wrap"><select class="aces-select" id="arOpp">${teamOptions(oppKey)}</select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arPitch">Your pitcher</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arPitch"></select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arOppPitch">Their pitcher</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arOppPitch"></select></span></div>
         <div class="aces-field"><label class="aces-label" for="arSide">You are</label>
           <span class="aces-select-wrap"><select class="aces-select" id="arSide">
             <option value="0"${prev.side === 0 ? ' selected' : ''}>Away (bat first)</option>
@@ -138,14 +154,20 @@ function renderSetup() {
       same ? 'Same team on both sides: the visitors wear road grays.' : ''
     ].filter(Boolean).join(' ');
   };
-  $('arYou').addEventListener('change', note);
-  $('arOpp').addEventListener('change', note);
+  // The pitcher lists follow the team picked; a team change goes back to its best arm.
+  const pitchers = (sel, key, keep) => { $(sel).innerHTML = pitcherOptions(S.teams.find((t) => t.key === key), keep); };
+  pitchers('arPitch', mineKey, prev.you === mineKey ? prev.pitch : '');
+  pitchers('arOppPitch', oppKey, prev.opp === oppKey ? prev.oppPitch : '');
+  $('arYou').addEventListener('change', () => { note(); pitchers('arPitch', $('arYou').value, ''); });
+  $('arOpp').addEventListener('change', () => { note(); pitchers('arOppPitch', $('arOpp').value, ''); });
   note();
   $('arGo').addEventListener('click', () => {
     S.sfx.unlock();
     S.setup = {
       you: $('arYou').value,
       opp: $('arOpp').value,
+      pitch: $('arPitch').value,
+      oppPitch: $('arOppPitch').value,
       side: Number($('arSide').value),
       innings: Number($('arInnings').value),
       difficulty: $('arDiff').value,
@@ -197,9 +219,20 @@ function controlsCard({ open = false } = {}) {
  * A team's best nine (ten in the summer format) and batting order.
  * withSeason: name it with its season (when the two teams come from different seasons).
  */
-function sideFor(entry, format, { road = false, avoid = null, withSeason = false } = {}) {
+function sideFor(entry, format, { road = false, avoid = null, withSeason = false, pitcher = '' } = {}) {
   const players = S.pool.buildTeam(entry).map((p) => ({ ...p }));
-  const { nine, field } = bestNine(players, { slots: fieldSlots(players.length, format) });
+  const slots = fieldSlots(players.length, format);
+  const pick = pitcher ? players.find((p) => p.id === pitcher) : null;
+  let nine;
+  let field;
+  if (pick) {
+    // The chosen pitcher pitches; the best of the rest fill the other spots.
+    ({ nine, field } = bestNine(players.filter((p) => p !== pick), { slots: slots.filter((sl) => sl !== 'P') }));
+    field.P = pick.id;
+    nine = [...nine, pick.id];
+  } else {
+    ({ nine, field } = bestNine(players, { slots }));
+  }
   const nineP = nine.map((id) => players.find((p) => p.id === id));
   let color = colorOf(entry.team);
   if (road) color = '#9aa0a6';
@@ -216,8 +249,8 @@ function startGame() {
   // Your team's season decides the game: summer teams play ten at Field of Dreams.
   const format = formatForSeason(you.seasonId);
   const withSeason = you.seasonId !== opp.seasonId;
-  const mine = sideFor(you, format, { withSeason });
-  const theirs = sideFor(opp, format, { avoid: mine.color, withSeason });
+  const mine = sideFor(you, format, { withSeason, pitcher: st.pitch });
+  const theirs = sideFor(opp, format, { avoid: mine.color, withSeason, pitcher: st.oppPitch });
   if (you.key === opp.key) {
     // Same team twice: the visitors wear grays.
     (st.side === 0 ? mine : theirs).color = '#9aa0a6';
