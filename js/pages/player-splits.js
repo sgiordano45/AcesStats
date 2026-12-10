@@ -252,7 +252,7 @@ async function drawImpact(host, ctx, sids) {
   const one = teams.length === 1 ? teams[0] : null;
   const link = one ? `<a href="team.html?team=${encodeURIComponent(one.team)}&tab=impact&impact=${encodeURIComponent(one.sid)}">Every ${esc(one.team)} player</a>` : '';
   host.innerHTML = card('Team with and without him', `
-    <div class="aces-table-wrap"><table class="aces-table is-compact">
+    <div class="aces-table-wrap"><table class="aces-table is-compact pl-impact">
       <thead><tr><th></th><th class="is-num">G</th><th class="is-num">W-L</th><th class="is-num">Win %</th><th class="is-num" title="Run differential per game">RD/G</th></tr></thead>
       <tbody>
         <tr><td>With him</td><td class="is-num">${total.with.g}</td><td class="is-num">${rec(total.with)}</td><td class="is-num">${pct(total.with)}</td><td class="is-num">${rd(total.with)}</td></tr>
