@@ -10,9 +10,9 @@
 
 import { initPage, pageReady } from '../core/app.js';
 import { loadSimPool } from '../data/sim.js';
-import { SLOTS, reviveLeague } from '../domain/sim-ratings.js';
+import { SLOTS, reviveLeague, formatOf, formatForSeason } from '../domain/sim-ratings.js';
 import { battingOrder, CONDITIONS, randomConditions } from '../domain/sim-engine.js';
-import { bestNine } from '../domain/sim-teams.js';
+import { bestNine, fieldSlots } from '../domain/sim-teams.js';
 import { seasonLabel } from '../domain/season-ids.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
 import {
@@ -75,16 +75,21 @@ function show(which) {
   for (const id of ['arSetup', 'arGame', 'arFinal']) $(id).hidden = id !== which;
 }
 
+/** Teams grouped by season (newest first). */
 function teamOptions(selected) {
-  return S.teams.map((t) => `<option value="${esc(t.key)}"${t.key === selected ? ' selected' : ''}>${esc(capWords(t.team))}</option>`).join('');
+  const seasons = [...new Set(S.teams.map((t) => t.seasonId))];
+  return seasons.map((sid) => `<optgroup label="${esc(seasonLabel(sid))}">${S.teams.filter((t) => t.seasonId === sid)
+    .map((t) => `<option value="${esc(t.key)}"${t.key === selected ? ' selected' : ''}>${esc(capWords(t.team))}</option>`).join('')}</optgroup>`).join('');
 }
 
 function renderSetup() {
   show('arSetup');
   const prev = S.setup || {};
   const linked = S.profile?.linkedPlayer ? S.pool.players.find((p) => p.name === S.profile.linkedPlayer) : null;
-  const mineKey = prev.you || S.teams.find((t) => linked && t.team === String(linked.team).toLowerCase())?.key || S.teams[0]?.key;
-  const oppKey = prev.opp || S.teams.find((t) => t.key !== mineKey)?.key;
+  const cur = S.teams.filter((t) => t.seasonId === S.pool.seasonId);
+  const mineKey = prev.you || cur.find((t) => linked && t.team === String(linked.team).toLowerCase())?.key || (cur[0] || S.teams[0])?.key;
+  const mineSeason = S.teams.find((t) => t.key === mineKey)?.seasonId;
+  const oppKey = prev.opp || S.teams.find((t) => t.key !== mineKey && t.seasonId === mineSeason)?.key;
   const rec = readRecord();
   $('arSetup').innerHTML = `
     <div class="aces-card ar-card">
@@ -125,8 +130,13 @@ function renderSetup() {
     </div>
     ${controlsCard()}`;
   const note = () => {
+    const you = S.teams.find((t) => t.key === $('arYou').value);
     const same = $('arYou').value === $('arOpp').value;
-    $('arNote').textContent = same ? 'Same team on both sides: the visitors wear road grays.' : '';
+    const summer = you && formatForSeason(you.seasonId) === 'summer';
+    $('arNote').textContent = [
+      summer ? 'Summer rules: ten a side with four outfielders, at Field of Dreams. (Your team\'s season picks the field.)' : 'Fall rules: nine a side at Senior Field. (Your team\'s season picks the field.)',
+      same ? 'Same team on both sides: the visitors wear road grays.' : ''
+    ].filter(Boolean).join(' ');
   };
   $('arYou').addEventListener('change', note);
   $('arOpp').addEventListener('change', note);
@@ -171,8 +181,11 @@ function controlsCard({ open = false } = {}) {
     <p>Left and right aim where it lands, up and down set the arc (the meter shows the legal 6 to 12 ft). <b>A</b> pitches. Your pitcher's rating decides how close it comes to what you aimed: the white mark on the meter shows where the arc really topped out, so aiming at the edge of the legal band is a risk. Hold left or right early in its flight to bend it a little. Flat or too high, and Chris the ump lets you know.</p>
     <h3 class="ar-h3">Fielding</h3>
     <p>You run the fielder with the arrow over his head, the one nearest the ball. <b>B</b> switches to the next fielder (nearest the ball first). Catch it by getting to it. Then throw: <b>A</b> plus a direction, like the bases on the diamond: <b>right</b> first, <b>up</b> second, <b>left</b> third, <b>down</b> home. <b>A</b> alone throws ahead of the lead runner. Step on a bag for a force, touch a runner for a tag. <b>B</b> plus a direction runs him to that bag.</p>
-    <h3 class="ar-h3">Senior Field</h3>
-    <p>Over the right-field fence is a home run. Through the gap in the right-center fence is an automatic triple. Past the next diamond's dugout down the left-field line is a ground-rule double. Seven-inning games use the mercy rule: 15 after four, 12 after five.</p>
+    <h3 class="ar-h3">Senior Field (fall teams, nine a side)</h3>
+    <p>Over the right-field fence is a home run. Through the gap in the right-center fence is an automatic triple. Past the next diamond's dugout down the left-field line is a ground-rule double.</p>
+    <h3 class="ar-h3">Field of Dreams (summer teams, ten a side)</h3>
+    <p>Four outfielders. Over any fence is a home run. Through the hole in the center-field fence is a ground-rule triple. Through the open right-field corner, or rolling into the tree branch in right-center, is a ground-rule double.</p>
+    <p>Your team's season picks the field. Seven-inning games use the mercy rule: 15 after four, 12 after five.</p>
   </details>`;
 }
 
@@ -180,14 +193,18 @@ function controlsCard({ open = false } = {}) {
 // The game
 // ---------------------------------------------------------------------------
 
-function sideFor(entry, { road = false, avoid = null } = {}) {
+/**
+ * A team's best nine (ten in the summer format) and batting order.
+ * withSeason: name it with its season (when the two teams come from different seasons).
+ */
+function sideFor(entry, format, { road = false, avoid = null, withSeason = false } = {}) {
   const players = S.pool.buildTeam(entry).map((p) => ({ ...p }));
-  const { nine, field } = bestNine(players, { slots: [...SLOTS] });
+  const { nine, field } = bestNine(players, { slots: fieldSlots(players.length, format) });
   const nineP = nine.map((id) => players.find((p) => p.id === id));
   let color = colorOf(entry.team);
   if (road) color = '#9aa0a6';
   if (avoid && color === avoid) color = SPARE.find((c) => c !== avoid);
-  const name = capWords(entry.team);
+  const name = withSeason ? `${seasonLabel(entry.seasonId)} ${capWords(entry.team)}` : capWords(entry.team);
   return { name, short: name.toUpperCase(), color, players, lineup: battingOrder(nineP), field };
 }
 
@@ -196,8 +213,11 @@ function startGame() {
   const you = S.teams.find((t) => t.key === st.you);
   const opp = S.teams.find((t) => t.key === st.opp);
   if (!you || !opp) return;
-  const mine = sideFor(you);
-  const theirs = sideFor(opp, { road: false, avoid: mine.color });
+  // Your team's season decides the game: summer teams play ten at Field of Dreams.
+  const format = formatForSeason(you.seasonId);
+  const withSeason = you.seasonId !== opp.seasonId;
+  const mine = sideFor(you, format, { withSeason });
+  const theirs = sideFor(opp, format, { avoid: mine.color, withSeason });
   if (you.key === opp.key) {
     // Same team twice: the visitors wear grays.
     (st.side === 0 ? mine : theirs).color = '#9aa0a6';
@@ -212,7 +232,8 @@ function startGame() {
     innings: st.innings,
     difficulty: st.difficulty,
     assist: st.assist,
-    conditions
+    conditions,
+    park: formatOf(format).park
   });
   S.hud = '';
   S.pending = {};
@@ -413,13 +434,17 @@ try {
   console.error('[arcade]', err);
 }
 if (S.pool?.league && !S.pool.league.est) S.pool.league = reviveLeague(S.pool.league);
-S.teams = (S.pool?.teams || []).filter((t) => t.seasonId === S.pool.seasonId && t.ids.length >= SLOTS.length)
-  .sort((a, b) => a.team.localeCompare(b.team));
+// Every season with rosters (this season's first, then summer, and so on), teams A to Z.
+const rostered = S.pool?.seasons || [];
+S.teams = (S.pool?.teams || []).filter((t) => rostered.includes(t.seasonId) && t.ids.length >= SLOTS.length)
+  .sort((a, b) => (a.seasonId === S.pool.seasonId ? -1 : 0) - (b.seasonId === S.pool.seasonId ? -1 : 0)
+    || rostered.indexOf(a.seasonId) - rostered.indexOf(b.seasonId) || a.team.localeCompare(b.team));
 if (S.teams.length < 1) {
   $('arSetup').innerHTML = '<div class="aces-card"><p class="aces-empty">The arcade needs this season\'s rosters. Check back once they\'re set.</p></div>';
   show('arSetup');
 } else {
-  $('arSeason').textContent = `${seasonLabel(S.pool.seasonId)} rosters, rated from their real stats`;
+  const seasons = [...new Set(S.teams.map((t) => t.seasonId))].map(seasonLabel);
+  $('arSeason').textContent = `${seasons.join(' and ')} rosters, rated from their real stats`;
   renderSetup();
 }
 pageReady();

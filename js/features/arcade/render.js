@@ -7,7 +7,7 @@
 
 import { SimField, W, H, VIEWS, sprite, skinOf } from '../sim/field.js';
 import { FIELDS, spotXY } from '../../domain/sim-engine.js';
-import { BASES, MAT, ARC, AIM, runnerXY, humanBats, humanFields, currentBatter, currentPitcher, batTeam, fieldTeam } from './engine.js';
+import { BASES, MAT, ARC, AIM, FENCE_HEIGHTS, runnerXY, humanBats, humanFields, currentBatter, currentPitcher, batTeam, fieldTeam } from './engine.js';
 
 const UMP_IMG = 'assets/sim/umpire-sm.png';
 const PW = 223;
@@ -155,8 +155,8 @@ export class ArcadeView {
     this.ctx.imageSmoothingEnabled = false;
     this.zoomMode = zoom;
     // Senior Field from above, drawn once by the sim's field (an off-page canvas: it never animates).
-    const sf = new SimField(document.createElement('canvas'));
-    this.fieldBg = sf.base;
+    this.sf = new SimField(document.createElement('canvas'));
+    this.fieldBgs = { senior: this.sf.base };
     this.world = document.createElement('canvas');
     this.world.width = W;
     this.world.height = H;
@@ -167,7 +167,7 @@ export class ArcadeView {
     this.pv.height = PH;
     this.pctx = this.pv.getContext('2d');
     this.pctx.imageSmoothingEnabled = false;
-    this.pvBg = drawPitchBackground();
+    this.pvBgs = {};
     // Chris the ump: the same picture Career Mode uses, boiled down to 8-bit.
     this.umpSprite = null;
     const img = new Image();
@@ -181,8 +181,17 @@ export class ArcadeView {
 
   setZoom(mode) { this.zoomMode = mode; }
 
+  /** The overhead field and the behind-the-plate scene for a park, drawn once each. */
+  backgrounds(key) {
+    if (!this.fieldBgs[key]) { this.sf.setPark(key); this.fieldBgs[key] = this.sf.base; }
+    if (!this.pvBgs[key]) this.pvBgs[key] = drawPitchBackground(FIELDS[key] || FIELDS.senior);
+    return { field: this.fieldBgs[key], pitch: this.pvBgs[key] };
+  }
+
   /** Draw the game as it stands. dt: seconds since the last frame (for the camera). */
   draw(g, dt = 1 / 60) {
+    usePark(g.park?.key);
+    this.bg = this.backgrounds(PARK.key);
     const view = g.view === 'field' && g.play ? 'field' : 'pitch';
     if (view !== this.lastView) {
       this.flash = 0.18;
@@ -205,7 +214,7 @@ export class ArcadeView {
 
   drawPitch(g) {
     const x = this.pctx;
-    x.drawImage(this.pvBg, 0, 0);
+    x.drawImage(this.bg.pitch, 0, 0);
     const pa = g.pa;
     const def = fieldTeam(g);
     const off = batTeam(g);
@@ -437,7 +446,7 @@ export class ArcadeView {
   // ---- Field view ------------------------------------------------------------
 
   resetCamera(g) {
-    const z = this.zoomMode === 'close' ? 1.9 : 1;
+    const z = this.zoomMode === 'close' ? closeZoom() : 1;
     const home = toPx({ x: 0, y: 30 });
     this.cam = { x: home.x, y: home.y, z };
     this.clampCam();
@@ -454,7 +463,7 @@ export class ArcadeView {
   drawField(g, dt) {
     const play = g.play;
     const w = this.wctx;
-    w.drawImage(this.fieldBg, 0, 0);
+    w.drawImage(this.bg.field, 0, 0);
     const def = fieldTeam(g);
     const off = batTeam(g);
     const b = play.ball;
@@ -512,7 +521,7 @@ export class ArcadeView {
 
     // Camera: follow the ball (or whoever has it), a little ahead of it.
     const c = this.cam;
-    const z = this.zoomMode === 'close' ? 1.9 : 1;
+    const z = this.zoomMode === 'close' ? closeZoom() : 1;
     c.z += (z - c.z) * Math.min(1, dt * 4);
     let target = toPx(b.state === 'held' ? b.holder : b);
     if (b.state === 'dead' || play.award) {
@@ -608,10 +617,18 @@ export class ArcadeView {
 // Helpers
 // ---------------------------------------------------------------------------
 
-const V = VIEWS.senior;
+// The park being drawn (set at the top of each draw): its overhead framing and spots.
+let PARK = FIELDS.senior;
+let V = VIEWS.senior;
+function usePark(key) {
+  PARK = FIELDS[key] || FIELDS.senior;
+  V = VIEWS[PARK.key] || VIEWS.senior;
+}
 function toPx(p) { return { x: Math.round(V.homeX + p.x * V.scale), y: Math.round(V.homeY - p.y * V.scale) }; }
+/** Close camera: the same size on screen in either park (Field of Dreams is framed smaller). */
+const closeZoom = () => 1.9 * (VIEWS.senior.scale / V.scale);
 
-const spotOf = (slot) => spotXY(slot, FIELDS.senior);
+const spotOf = (slot) => spotXY(slot, PARK);
 
 function nameTag(name) {
   const parts = String(name || '').trim().split(/\s+/);
@@ -637,22 +654,26 @@ function textBox(ctx, text, x, y, { size = 8, color = '#fff', pad = 3, bg = 'rgb
 }
 
 /**
- * Senior Field from behind the plate: a fall sky, the school and the trees
- * past center, the fence and hedge across right, dry grass, the all-dirt
- * infield, the plate and the strike mat. Drawn once.
+ * The park from behind the plate, drawn once. Senior Field: a fall sky, the
+ * school and the trees past center, the fence and hedge across right, dry
+ * grass, the all-dirt infield. Field of Dreams: a summer sky, thick trees
+ * and the light poles past the fence, the tall fence from the left-field pole
+ * to center and the lower one round to right, striped green grass. Then the
+ * plate and the strike mat.
  */
-function drawPitchBackground() {
+function drawPitchBackground(pk = FIELDS.senior) {
   const c = document.createElement('canvas');
   c.width = PW;
   c.height = PH;
   const x = c.getContext('2d');
   x.imageSmoothingEnabled = false;
   const rand = seeded(19900714);
+  const dreams = pk.key === 'dreams';
 
   // Sky.
   const sky = x.createLinearGradient(0, 0, 0, CAM.hz);
-  sky.addColorStop(0, '#7fb2e0');
-  sky.addColorStop(1, '#cfe2ef');
+  sky.addColorStop(0, dreams ? '#5d9be0' : '#7fb2e0');
+  sky.addColorStop(1, dreams ? '#c3dcf2' : '#cfe2ef');
   x.fillStyle = sky;
   x.fillRect(0, 0, PW, Math.ceil(CAM.hz));
   // A couple of pixel clouds.
@@ -660,7 +681,93 @@ function drawPitchBackground() {
   [[30, 12, 22], [150, 8, 30], [190, 22, 16]].forEach(([cx, cy, w]) => {
     x.fillRect(cx, cy, w, 4); x.fillRect(cx + 4, cy - 3, w - 10, 3); x.fillRect(cx + 2, cy + 4, w - 4, 2);
   });
-  // The school past center: long, low, flat-roofed, brick.
+  if (dreams) drawDreamsSkyline(x, rand);
+  else drawSeniorSkyline(x, rand);
+
+  // The ground, row by row in perspective.
+  const img = x.getImageData(0, 0, PW, PH);
+  const data = img.data;
+  const put = (i, hex, j = 0) => {
+    const n = parseInt(hex.slice(1), 16);
+    data[i] = clamp(((n >> 16) & 255) + j, 0, 255);
+    data[i + 1] = clamp(((n >> 8) & 255) + j, 0, 255);
+    data[i + 2] = clamp((n & 255) + j, 0, 255);
+    data[i + 3] = 255;
+  };
+  const fenceAt = (a) => {
+    if (dreams) return fenceHitAt(a, pk)?.r ?? null;
+    // Senior Field: fence across right and center, the gap in right-center, open in left.
+    if (a > 13 && a < 52) return 236 - (a - 13) * 1.1;
+    if (a >= 9 && a <= 13) return null;            // the gap
+    if (a > -7 && a < 9) return 245 + (9 - a) * 4;
+    return null;
+  };
+  for (let sy = Math.ceil(CAM.hz) + 1; sy < PH; sy += 1) {
+    const y = rowDepth(sy);
+    const d = y - CAM.y;
+    for (let sx = 0; sx < PW; sx += 1) {
+      const xf = ((sx - CAM.cx) * d) / CAM.f;
+      const r = Math.hypot(xf, y);
+      const a = (Math.atan2(xf, y) * 180) / Math.PI;
+      const i = (sy * PW + sx) * 4;
+      const n = (rand() - 0.5) * 14;
+      const fence = fenceAt(a);
+      if (dreams) {
+        // Past the fence (or past the poles in foul ground): the rough and the woods.
+        if ((fence && r > fence) || (!fence && r > 200)) { put(i, '#4f7f35', n); continue; }
+      } else {
+        if (fence && r > fence + 4) { put(i, '#56702f', n); continue; }           // hedge beyond the fence
+        if (fence && r > fence) { put(i, (sx + sy) % 2 ? '#3a3e3b' : '#55594f'); continue; }
+        if (r > 330) { put(i, '#a38b68', n); continue; }
+      }
+      // Infield dirt: the skinned diamond, the home-plate circle.
+      const infield = Math.hypot(xf, y - 46) < 66 && y > Math.abs(xf) - 14;
+      const homeCircle = r < 13;
+      const line = Math.abs(Math.abs(xf) - y) < Math.max(0.35, 0.9 * d / 120) && y > 0 && y < 230;
+      if (line) { put(i, '#f6f3ea'); continue; }
+      if (infield || homeCircle) { put(i, dreams ? '#d9a56c' : '#dcc39f', n); continue; }
+      if (dreams) {
+        // Summer: green, mowed in diagonal stripes.
+        put(i, (Math.floor((xf + y) / 14) % 2) ? '#5f9b3f' : '#6cab48', n);
+        continue;
+      }
+      // Outfield grass: olive in the mowed stripes, drier and paler deep.
+      const deep = r > 250;
+      put(i, deep ? '#b39b76' : (Math.floor(r / 16) % 2) ? '#9c9d63' : '#93955c', n);
+    }
+  }
+  x.putImageData(img, 0, 0);
+  if (dreams) drawDreamsFence(x, pk);
+
+  // Second base, the rubber.
+  const quad = (pts, fill) => {
+    x.fillStyle = fill;
+    x.beginPath();
+    pts.forEach((p, i) => { const q = proj(p.x, p.y, p.h || 0); if (i) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y); });
+    x.closePath();
+    x.fill();
+  };
+  const B2 = BASES[2];
+  quad([{ x: B2.x - 1.2, y: B2.y }, { x: B2.x, y: B2.y + 1.2 }, { x: B2.x + 1.2, y: B2.y }, { x: B2.x, y: B2.y - 1.2 }], '#ffffff');
+  quad([{ x: -1, y: 49.8 }, { x: 1, y: 49.8 }, { x: 1, y: 50.3 }, { x: -1, y: 50.3 }], '#ffffff');
+  // The strike mat (behind the plate), the plate, the batter's boxes.
+  quad([{ x: MAT.x0, y: MAT.y0 }, { x: MAT.x1, y: MAT.y0 }, { x: MAT.x1, y: MAT.y1 }, { x: MAT.x0, y: MAT.y1 }], '#26282b');
+  quad([{ x: MAT.x0 + 0.08, y: MAT.y0 + 0.08 }, { x: MAT.x1 - 0.08, y: MAT.y0 + 0.08 }, { x: MAT.x1 - 0.08, y: MAT.y1 - 0.08 }, { x: MAT.x0 + 0.08, y: MAT.y1 - 0.08 }], '#33363a');
+  quad([{ x: -0.71, y: 0.71 }, { x: 0.71, y: 0.71 }, { x: 0.71, y: 0 }, { x: 0, y: -0.71 }, { x: -0.71, y: 0 }], '#ffffff');
+  x.strokeStyle = 'rgba(246,243,234,0.9)';
+  x.lineWidth = 1;
+  for (const sgn of [-1, 1]) {
+    const pts = [{ x: sgn * 1.3, y: -3.5 }, { x: sgn * 4.3, y: -3.5 }, { x: sgn * 4.3, y: 3.5 }, { x: sgn * 1.3, y: 3.5 }];
+    x.beginPath();
+    pts.forEach((p, i) => { const q = proj(p.x, p.y); if (i) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y); });
+    x.closePath();
+    x.stroke();
+  }
+  return c;
+}
+
+/** Senior Field past center: the school and fall trees. */
+function drawSeniorSkyline(x, rand) {
   const sb = Math.ceil(CAM.hz);   // the school sits on the horizon
   x.fillStyle = '#9a5a44';
   x.fillRect(70, sb - 20, 96, 20);
@@ -691,73 +798,84 @@ function drawPitchBackground() {
     if (tx > 68 && tx < 168 && ty < CAM.hz - 2) continue;
     x.fillRect(tx, ty, 2, 2);
   }
+}
 
-  // The ground, row by row in perspective.
-  const img = x.getImageData(0, 0, PW, PH);
-  const data = img.data;
-  const put = (i, hex, j = 0) => {
-    const n = parseInt(hex.slice(1), 16);
-    data[i] = clamp(((n >> 16) & 255) + j, 0, 255);
-    data[i + 1] = clamp(((n >> 8) & 255) + j, 0, 255);
-    data[i + 2] = clamp((n & 255) + j, 0, 255);
-    data[i + 3] = 255;
-  };
-  const fenceAt = (a) => {
-    // Senior Field: fence across right and center, the gap in right-center, open in left.
-    if (a > 13 && a < 52) return 236 - (a - 13) * 1.1;
-    if (a >= 9 && a <= 13) return null;            // the gap
-    if (a > -7 && a < 9) return 245 + (9 - a) * 4;
-    return null;
-  };
-  for (let sy = Math.ceil(CAM.hz) + 1; sy < PH; sy += 1) {
-    const y = rowDepth(sy);
-    const d = y - CAM.y;
-    for (let sx = 0; sx < PW; sx += 1) {
+/** Field of Dreams past the fence: thick summer woods (thickest behind left and center) and the light poles. */
+function drawDreamsSkyline(x, rand) {
+  const hz = Math.ceil(CAM.hz);
+  const cols = ['#3f6e2c', '#2c5420', '#5c8a3c', '#35602a', '#4a7a32'];
+  for (let i = 0; i < 90; i += 1) {
+    const tx = Math.floor(rand() * (PW + 20)) - 10;
+    const tall = tx < PW * 0.6 ? 1 : 0.65;   // taller woods behind left and center
+    const ty = hz - Math.floor((10 + rand() * 22) * tall);
+    const r = 5 + Math.floor(rand() * 8);
+    x.fillStyle = cols[Math.floor(rand() * cols.length)];
+    x.beginPath();
+    x.arc(tx, ty, r, 0, Math.PI * 2);
+    x.fill();
+  }
+  x.fillStyle = cols[1];
+  x.fillRect(0, hz - 8, PW, 9);
+  for (let i = 0; i < 500; i += 1) {
+    x.fillStyle = cols[Math.floor(rand() * cols.length)];
+    x.fillRect(Math.floor(rand() * PW), hz - 36 + Math.floor(rand() * 36), 2, 2);
+  }
+  // The light poles (outside the fence): tall gray poles with a bank of lights.
+  for (const px of [8, 62, 168, 214]) {
+    const top = 6 + (px % 5);
+    x.fillStyle = '#8b8f91';
+    x.fillRect(px, top + 6, 2, hz - top - 6);
+    x.fillStyle = '#3d4247';
+    x.fillRect(px - 5, top, 12, 7);
+    x.fillStyle = '#f2f0d8';
+    for (let k = 0; k < 3; k += 1) { x.fillRect(px - 4 + k * 4, top + 1, 2, 2); x.fillRect(px - 4 + k * 4, top + 4, 2, 2); }
+  }
+}
+
+/** Where a straight line from home at angle a (deg, + toward right) meets the fence: { r, i } or null. */
+function fenceHitAt(a, pk) {
+  const rad = (a * Math.PI) / 180;
+  const dx = Math.sin(rad);
+  const dy = Math.cos(rad);
+  let best = null;
+  pk.fence.forEach(([p, q], i) => {
+    const ex = q.x - p.x;
+    const ey = q.y - p.y;
+    const den = dx * ey - dy * ex;
+    if (Math.abs(den) < 1e-9) return;
+    const t = (p.x * ey - p.y * ex) / den;
+    const u = (p.x * dy - p.y * dx) / den;
+    if (t > 0 && u >= 0 && u <= 1 && (!best || t < best.r)) best = { r: t, i };
+  });
+  return best;
+}
+
+/**
+ * Field of Dreams' fence, standing up: column by column, from where the fence
+ * meets the ground, as tall as it is (the tall dark windscreen in left and
+ * center, a lower chain-link fence in right; the hole in center left open).
+ */
+function drawDreamsFence(x, pk) {
+  const heights = FENCE_HEIGHTS.dreams;
+  for (let sx = 0; sx < PW; sx += 1) {
+    for (let sy = PH - 1; sy > CAM.hz + 1; sy -= 1) {
+      const y = rowDepth(sy);
+      const d = y - CAM.y;
       const xf = ((sx - CAM.cx) * d) / CAM.f;
-      const r = Math.hypot(xf, y);
       const a = (Math.atan2(xf, y) * 180) / Math.PI;
-      const i = (sy * PW + sx) * 4;
-      const n = (rand() - 0.5) * 14;
-      const fence = fenceAt(a);
-      if (fence && r > fence + 4) { put(i, '#56702f', n); continue; }           // hedge beyond the fence
-      if (fence && r > fence) { put(i, (sx + sy) % 2 ? '#3a3e3b' : '#55594f'); continue; }
-      if (r > 330) { put(i, '#a38b68', n); continue; }
-      // Infield dirt: the skinned diamond, the home-plate circle.
-      const infield = Math.hypot(xf, y - 46) < 66 && y > Math.abs(xf) - 14;
-      const homeCircle = r < 13;
-      const line = Math.abs(Math.abs(xf) - y) < Math.max(0.35, 0.9 * d / 120) && y > 0 && y < 230;
-      if (line) { put(i, '#f6f3ea'); continue; }
-      if (infield || homeCircle) { put(i, '#dcc39f', n); continue; }
-      // Outfield grass: olive in the mowed stripes, drier and paler deep.
-      const deep = r > 250;
-      put(i, deep ? '#b39b76' : (Math.floor(r / 16) % 2) ? '#9c9d63' : '#93955c', n);
+      const hit = fenceHitAt(a, pk);
+      if (!hit || Math.hypot(xf, y) < hit.r) continue;
+      if (pk.gap && Math.abs(a - (Math.atan2(pk.gap[0].x, pk.gap[0].y) * 180) / Math.PI) < 0.35) break;   // the hole
+      const h = heights[hit.i] ?? 8;
+      const top = Math.round(sy - (h * CAM.f) / d);
+      const tall = hit.i === 0;
+      for (let yy = top; yy <= sy; yy += 1) {
+        x.fillStyle = tall ? ((yy - top) % 4 === 0 ? '#3a5a3e' : '#2f4a33') : ((sx + yy) % 2 ? '#5d635e' : '#7a807a');
+        x.fillRect(sx, yy, 1, 1);
+      }
+      x.fillStyle = tall ? '#1f3323' : '#4a4f4b';
+      x.fillRect(sx, top, 1, 1);
+      break;
     }
   }
-  x.putImageData(img, 0, 0);
-
-  // Second base, the rubber.
-  const quad = (pts, fill) => {
-    x.fillStyle = fill;
-    x.beginPath();
-    pts.forEach((p, i) => { const q = proj(p.x, p.y, p.h || 0); if (i) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y); });
-    x.closePath();
-    x.fill();
-  };
-  const B2 = BASES[2];
-  quad([{ x: B2.x - 1.2, y: B2.y }, { x: B2.x, y: B2.y + 1.2 }, { x: B2.x + 1.2, y: B2.y }, { x: B2.x, y: B2.y - 1.2 }], '#ffffff');
-  quad([{ x: -1, y: 49.8 }, { x: 1, y: 49.8 }, { x: 1, y: 50.3 }, { x: -1, y: 50.3 }], '#ffffff');
-  // The strike mat (behind the plate), the plate, the batter's boxes.
-  quad([{ x: MAT.x0, y: MAT.y0 }, { x: MAT.x1, y: MAT.y0 }, { x: MAT.x1, y: MAT.y1 }, { x: MAT.x0, y: MAT.y1 }], '#26282b');
-  quad([{ x: MAT.x0 + 0.08, y: MAT.y0 + 0.08 }, { x: MAT.x1 - 0.08, y: MAT.y0 + 0.08 }, { x: MAT.x1 - 0.08, y: MAT.y1 - 0.08 }, { x: MAT.x0 + 0.08, y: MAT.y1 - 0.08 }], '#33363a');
-  quad([{ x: -0.71, y: 0.71 }, { x: 0.71, y: 0.71 }, { x: 0.71, y: 0 }, { x: 0, y: -0.71 }, { x: -0.71, y: 0 }], '#ffffff');
-  x.strokeStyle = 'rgba(246,243,234,0.9)';
-  x.lineWidth = 1;
-  for (const sgn of [-1, 1]) {
-    const pts = [{ x: sgn * 1.3, y: -3.5 }, { x: sgn * 4.3, y: -3.5 }, { x: sgn * 4.3, y: 3.5 }, { x: sgn * 1.3, y: 3.5 }];
-    x.beginPath();
-    pts.forEach((p, i) => { const q = proj(p.x, p.y); if (i) x.lineTo(q.x, q.y); else x.moveTo(q.x, q.y); });
-    x.closePath();
-    x.stroke();
-  }
-  return c;
 }

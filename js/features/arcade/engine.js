@@ -18,9 +18,14 @@
 //            nearest the ball and throws by direction (right 1B, up 2B, left 3B,
 //            down home; A alone throws ahead of the lead runner). The offense
 //            sends runners with B and holds them with A (a direction picks one).
-// Senior Field ground rules: over the fence is a home run, through the gap in
-// the right-center fence is an automatic triple, past the next diamond's dugout
+// Two parks, by the format (createGame's park): fall teams play nine a side at
+// Senior Field, summer teams ten a side (four outfielders) at Field of Dreams.
+// Senior Field: over the fence is a home run, through the gap in the
+// right-center fence is an automatic triple, past the next diamond's dugout
 // down the left-field line is a ground-rule double.
+// Field of Dreams: over any fence is a home run, through the hole in center is
+// a ground-rule triple, through the open right-field corner or into the tree
+// branch in right-center is a ground-rule double.
 
 import { FIELDS, CONDITIONS, MERCY, spotXY } from '../../domain/sim-engine.js';
 import { swingWindowMs, COUNT, nextCount } from '../../domain/sim-career.js';
@@ -45,7 +50,20 @@ export const ARC = Object.freeze({ min: 6, max: 12 });
 export const AIM = Object.freeze({ x: 1.6, hMin: 5, hMax: 14 });
 const CONTACT_Y = 0;          // the ball is hit over the middle of the plate
 const SWING_T = 0.14;         // button to bat in the zone
-const FENCE_H = 12;           // the fence plus the hedge behind it
+// Fence heights by park, one per fence segment (js/domain/sim-engine.js FIELDS).
+// Senior: the fence plus the hedge behind it. Dreams: the tall double-height
+// fence from the left-field pole to center, then a lower one round to right.
+export const FENCE_HEIGHTS = Object.freeze({ senior: [12, 12], dreams: [10, 6, 6] });
+const fenceH = (pk, i) => (FENCE_HEIGHTS[pk.key] || FENCE_HEIGHTS.senior)[i] ?? 12;
+// Ground-rule words by park and spot.
+const RULES = {
+  senior: { gtr: ['AUTOMATIC TRIPLE', 'Through the gap', 'rolls one through the gap: an automatic triple'],
+    dead: ['GROUND-RULE DOUBLE', 'Past the dugout', 'hits a ground-rule double past the dugout'] },
+  dreams: { gtr: ['GROUND-RULE TRIPLE', 'Through the hole in center', 'squeezes one through the hole in center: a ground-rule triple'],
+    dead: ['GROUND-RULE DOUBLE', 'Into the tree branch', 'rolls one into the tree branch in right-center: a ground-rule double'],
+    corner: ['GROUND-RULE DOUBLE', 'Through the corner', 'rolls one through the open right-field corner: a ground-rule double'] }
+};
+const ruleText = (pk, where) => (RULES[pk.key] || RULES.senior)[where] || RULES.senior.dead;
 const REACH = 7;            // a fielder catches anything this high or lower
 const DRAG = 0.0027;          // quadratic air drag, 1/ft
 const ROLL = 14;              // ft/s^2 rolling friction on dry grass
@@ -686,14 +704,15 @@ function ballStep(b, dt, g) {
   if (b.state === 'held' || (p0.x === p1.x && p0.y === p1.y)) return ev;
   if (b.fromBat !== false) {
     // The gap and the dead-ball lines first (they sit in the fence line).
-    if (pk.gap && segHit(p0, p1, pk.gap)) return { type: b.h > FENCE_H ? 'hr' : 'gtr' };
-    for (const s of pk.dead || []) if (segHit(p0, p1, s)) return { type: 'grd' };
-    if (pk.corner && segHit(p0, p1, pk.corner)) return { type: 'grd' };
+    if (pk.gap && segHit(p0, p1, pk.gap)) return { type: b.h > fenceH(pk, 0) ? 'hr' : 'gtr', where: 'gtr' };
+    // Senior's dead line runs past the dugout (anything past it); Dreams' branch only stops a ball on the ground.
+    for (const s of pk.dead || []) if (segHit(p0, p1, s) && (pk.key !== 'dreams' || b.h < 3)) return { type: 'grd', where: 'dead' };
+    if (pk.corner && segHit(p0, p1, pk.corner)) return { type: b.h > fenceH(pk, pk.fence.length - 1) ? 'hr' : 'grd', where: 'corner' };
   }
-  for (const s of pk.fence) {
+  for (const [i, s] of pk.fence.entries()) {
     const hit = segHit(p0, p1, s);
     if (!hit) continue;
-    if (b.h > FENCE_H && b.fromBat !== false && b.state === 'air') return { type: 'hr' };
+    if (b.h > fenceH(pk, i) && b.fromBat !== false && b.state === 'air') return { type: 'hr' };
     // Off the fence: back to the crossing point, bounce back softly.
     b.x = p0.x + (p1.x - p0.x) * hit.t;
     b.y = p0.y + (p1.y - p0.y) * hit.t;
@@ -1306,7 +1325,7 @@ function fieldView(g, dt, inp) {
   // Ball.
   if (b.state !== 'held' && b.state !== 'dead') {
     const ev = ballStep(b, dt, g);
-    if (ev?.type === 'hr' || ev?.type === 'gtr' || ev?.type === 'grd') { award(g, ev.type); return; }
+    if (ev?.type === 'hr' || ev?.type === 'gtr' || ev?.type === 'grd') { award(g, ev.type, ev.where); return; }
     if (ev?.type === 'wall') { emit(g, 'wall'); predict(g); }
     if (ev?.type === 'land' && b.fromBat) {
       emit(g, 'land');
@@ -1342,9 +1361,10 @@ function foulBall(g) {
 }
 
 /** Out of play: a home run, the gap triple, or a ground-rule double. Everyone trots. */
-function award(g, type) {
+function award(g, type, where = '') {
   const play = g.play;
   play.award = type;
+  play.awardRule = type === 'hr' ? null : ruleText(g.park, type === 'gtr' ? 'gtr' : where || 'dead');
   play.ball.state = 'dead';
   const n = type === 'hr' ? 4 : type === 'gtr' ? 3 : 2;
   for (const r of liveRunners(play)) {
@@ -1354,8 +1374,8 @@ function award(g, type) {
     r.goal = Math.min(4, r.isBatter ? n : r.start + n);
     if (r.goal < r.A) r.goal = r.A;
   }
-  const text = type === 'hr' ? 'HOME RUN!' : type === 'gtr' ? 'AUTOMATIC TRIPLE' : 'GROUND-RULE DOUBLE';
-  banner(g, text, { color: type === 'hr' ? '#ffd84a' : '#9fe870', ms: 2200, sub: type === 'hr' ? 'Over the fence' : type === 'gtr' ? 'Through the gap' : 'Past the dugout' });
+  const rule = play.awardRule;
+  banner(g, rule ? rule[0] : 'HOME RUN!', { color: type === 'hr' ? '#ffd84a' : '#9fe870', ms: 2200, sub: rule ? rule[1] : 'Over the fence' });
   emit(g, type === 'hr' ? 'homer' : 'award');
 }
 
@@ -1419,8 +1439,8 @@ function classify(g) {
   if (kind === 'hr') {
     text = play.award === 'hr' ? 'HOME RUN!' : 'INSIDE-THE-PARK HR!';
     color = '#ffd84a';
-  } else if (kind === 't') { text = play.award ? 'AUTOMATIC TRIPLE' : 'TRIPLE!'; color = '#9fe870'; }
-  else if (kind === 'd') { text = play.award ? 'GROUND-RULE DOUBLE' : 'DOUBLE!'; color = '#9fe870'; }
+  } else if (kind === 't') { text = play.awardRule ? play.awardRule[0] : 'TRIPLE!'; color = '#9fe870'; }
+  else if (kind === 'd') { text = play.awardRule ? play.awardRule[0] : 'DOUBLE!'; color = '#9fe870'; }
   else if (kind === 's') { text = 'SINGLE'; color = '#9fe870'; }
   else if (outs >= 3) { text = 'TRIPLE PLAY!'; color = '#ff7a6b'; }
   else if (outs === 2) { text = 'DOUBLE PLAY'; color = '#ff7a6b'; }
@@ -1430,8 +1450,8 @@ function classify(g) {
   const runs = play.runs.length;
   const words = {
     hr: play.award === 'hr' ? 'homers over the fence' : 'circles the bases: an inside-the-park home run',
-    t: play.award ? 'rolls one through the gap: an automatic triple' : 'triples',
-    d: play.award ? 'hits a ground-rule double past the dugout' : 'doubles',
+    t: play.awardRule ? play.awardRule[2] : 'triples',
+    d: play.awardRule ? play.awardRule[2] : 'doubles',
     s: 'singles',
     fc: 'reaches on a fielder\'s choice',
     out: slot ? `flies out to ${slot}` : batterR.how === 'tag' ? 'is tagged out' : batterR.how === 'force' ? 'is thrown out' : 'is out'
