@@ -50,6 +50,7 @@ const REACH = 7;            // a fielder catches anything this high or lower
 const DRAG = 0.0027;          // quadratic air drag, 1/ft
 const ROLL = 14;              // ft/s^2 rolling friction on dry grass
 const BOX = 0.6;              // how far the batter can move in the box
+const NUDGE = Object.freeze({ window: 0.6, accel: 1.4, cap: [0.25, 0.55] });   // in-flight bend: share of the flight, ft/s^2, top ft/s (pitch 20 -> 80)
 const WINDUP = 0.42;          // catch-and-throw: from deciding to the ball leaving his hand
 export const INNINGS_CHOICES = Object.freeze([3, 5, 7]);
 export const DIFFICULTY = Object.freeze({
@@ -206,7 +207,7 @@ function throwPitch(g, { x, h, y = -0.9, nudge = 0 }) {
   const landY = y;
   const vy = (landY - RELEASE.y) / T;
   const vx = x / T;
-  return { x: 0, y: RELEASE.y, h: RELEASE.h, vx, vy, vh, ax: nudge, t: 0, T, apex: top, landX: x, landY, landed: false, tc: (CONTACT_Y - RELEASE.y) / vy };
+  return { x: 0, y: RELEASE.y, h: RELEASE.h, vx, vy, vh, nv: nudge, off: 0, t: 0, T, apex: top, landX: x, landY, landed: false, tc: (CONTACT_Y - RELEASE.y) / vy };
 }
 
 /** Did this pitch (with no swing) land as a strike? */
@@ -223,12 +224,15 @@ function judgePitch(ball) {
 
 /** Pitcher's aim error, from his rating; the person throws a little truer than the computer. */
 function pitchError(g, pitcher, human) {
+  // The person aims; the pitcher's rating decides how close it comes. Height
+  // misses are the big one: aim at the top of the legal band and a shaky
+  // pitcher will float a few over 12 ft.
   const u = unit(pitcher.ratings.pitch);
-  const k = human ? 0.75 : 1;
+  const k = human ? 0.9 : 1;
   return {
     x: gauss(g.rng) * (0.3 + 0.55 * (1 - u)) * k,
     y: gauss(g.rng) * (0.75 + 1.3 * (1 - u)) * k,
-    h: gauss(g.rng) * (0.7 + 1.4 * (1 - u)) * k,
+    h: gauss(g.rng) * (0.7 + 1.4 * (1 - u)) * (human ? 1.15 : 1),
     wild: g.rng() < 0.03 * (1 - u)
   };
 }
@@ -298,7 +302,7 @@ function resolveSwing(g) {
   const b = currentBatter(g);
   // Where the ball is over the plate vs. where the barrel is.
   const tc = ball.tc;
-  const bx = ball.landX * (tc / ball.T) + 0.5 * ball.ax * tc * tc;
+  const bx = ball.landX * (tc / ball.T) + ball.off + ball.nv * Math.max(0, tc - pa.t);
   const bh = RELEASE.h + ball.vh * tc - 0.5 * GRAV * tc * tc;
   const off = Math.abs(bx - pa.box);
   let q = 1 - Math.abs(s.dt) / s.half;
@@ -354,13 +358,17 @@ function pitchView(g, dt, inp) {
   if (pa.phase === 'flight') {
     const ball = pa.ball;
     ball.t = pa.t;
-    if (hp && !ball.landed) {
+    // The pitcher can lean on it a little early in its flight (more with a better
+    // pitching rating), then it's on its way: at most about half a foot.
+    if (hp && !ball.landed && pa.t < NUDGE.window * ball.T) {
       const dx = (inp.held.right ? 1 : 0) - (inp.held.left ? 1 : 0);
-      if (dx) ball.ax = clamp(ball.ax + dx * 6 * dt, -2, 2);
+      const cap = NUDGE.cap[0] + (NUDGE.cap[1] - NUDGE.cap[0]) * unit(currentPitcher(g).ratings.pitch);
+      if (dx) ball.nv = clamp(ball.nv + dx * NUDGE.accel * dt, -cap, cap);
     }
+    if (!ball.landed) ball.off += ball.nv * dt;
     // Position: straight-line horizontal (plus any nudge), gravity vertical.
     const t = Math.min(pa.t, ball.T + 0.35);
-    ball.x = (ball.landX / ball.T) * t + 0.5 * ball.ax * t * t;
+    ball.x = (ball.landX / ball.T) * t + ball.off;
     ball.y = RELEASE.y + ball.vy * t;
     ball.h = Math.max(0, RELEASE.h + ball.vh * t - 0.5 * GRAV * t * t);
     if (hb && inp.pressed.a) swing(g, inp.held.up ? 1 : inp.held.down ? -1 : 0);
@@ -376,7 +384,8 @@ function pitchView(g, dt, inp) {
         if (pa.swing.result === 'contact') return;
       }
       ball.landed = true;
-      ball.landX = ball.landX + 0.5 * ball.ax * ball.T * ball.T;
+      ball.landX += ball.off;
+      ball.off = 0;
       finishPitch(g);
     }
     return;
@@ -385,7 +394,7 @@ function pitchView(g, dt, inp) {
     if (pa.t >= pa.wait) {
       if (pa.next === 'pa') nextBatter(g);
       else if (pa.next === 'half') endHalf(g);
-      else { pa.phase = 'ready'; pa.t = 0; pa.ball = null; pa.swing = null; pa.call = null; pa.cpuWait = 0.8 + g.rng() * 0.7; }
+      else { pa.phase = 'ready'; pa.t = 0; pa.ball = null; pa.swing = null; pa.call = null; pa.ump = null; pa.cpuWait = 0.8 + g.rng() * 0.7; }
     }
   }
 }
@@ -410,10 +419,11 @@ function finishPitch(g) {
   const c = nextCount(g.count, call);
   g.count = { balls: c.balls, strikes: c.strikes };
   pa.call = text;
-  emit(g, 'call', { call });
+  pa.ump = text === 'FLAT!' || text === 'ILLEGAL!' ? text : null;   // Chris pops up for these
+  emit(g, 'call', { call, ump: pa.ump });
   pa.phase = 'after';
   pa.t = 0;
-  pa.wait = 0.9;
+  pa.wait = pa.ump ? 1.6 : 0.9;
   pa.next = 'pitch';
   const batter = currentBatter(g);
   const pit = fieldTeam(g).pit;
@@ -424,7 +434,7 @@ function finishPitch(g) {
     box.bb += 1;
     pit.bb += 1;
     walk(g);
-    pa.wait = 1.2;
+    pa.wait = Math.max(pa.wait, 1.2);
     pa.next = 'pa';
   } else if (c.done === 'K') {
     const foulOut = call === 'foul';
@@ -1173,6 +1183,21 @@ function leadBase(play) {
   return lead.mustRetag ? lead.retagBase : Math.max(lead.goal, lead.A + (lead.p > 0 ? 1 : 0));
 }
 
+/** B with no ball: switch to the next fielder, ranked by how soon each can get to the ball. */
+function switchFielder(g) {
+  const play = g.play;
+  const b = play.ball;
+  const path = play.path && play.path.length ? play.path : [{ t: 0, x: b.x, y: b.y, h: 0 }];
+  const ranked = play.fielders
+    .map((f) => ({ f, t: b.state === 'thrown' ? dist(f, b.throwTo || b) : intercept(f, path, 0).t }))
+    .sort((p, q) => p.t - q.t)
+    .map((o) => o.f);
+  const i = ranked.indexOf(play.controlled);
+  play.controlled = ranked[(i + 1) % ranked.length];
+  play.picked = true;    // keep him until someone has the ball
+  emit(g, 'switch');
+}
+
 /** The person's throw: right 1B, up 2B, left 3B, down home; nothing = ahead of the lead runner. */
 function humanThrow(g, inp) {
   const play = g.play;
@@ -1239,12 +1264,14 @@ function fieldView(g, dt, inp) {
   // Inputs.
   if (humanFields(g) && !play.award) {
     if (b.state === 'held' && b.holder === play.controlled && inp.pressed.a) humanThrow(g, inp);
+    // B without the ball: take over the next fielder (nearest the ball first, then on down).
+    else if (inp.pressed.b && b.holder !== play.controlled) switchFielder(g);
   }
   if (humanBats(g) && !play.award) humanRunners(g, inp);
   // Who the person controls: the ball carrier, the throw's target, or whoever's nearest the ball.
   if (humanFields(g)) {
-    if (b.state === 'held') play.controlled = b.holder;
-    else if (b.state !== 'thrown' && play.chaser && play.controlled !== play.chaser) {
+    if (b.state === 'held') { play.controlled = b.holder; play.picked = false; }
+    else if (b.state !== 'thrown' && !play.picked && play.chaser && play.controlled !== play.chaser) {
       const cur = play.controlled;
       const curEta = cur ? intercept(cur, play.path || [], 0).t : Infinity;
       const best = play.eta?.t ?? Infinity;

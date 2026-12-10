@@ -9,6 +9,7 @@ import { SimField, W, H, VIEWS, sprite, skinOf } from '../sim/field.js';
 import { FIELDS, spotXY } from '../../domain/sim-engine.js';
 import { BASES, MAT, ARC, AIM, runnerXY, humanBats, humanFields, currentBatter, currentPitcher, batTeam, fieldTeam } from './engine.js';
 
+const UMP_IMG = 'assets/sim/umpire-sm.png';
 const PW = 223;
 const PH = 239;
 const FONT = '"Press Start 2P", "Courier New", monospace';
@@ -41,6 +42,13 @@ const ART = {
     '....ssss....', '..jjjjjjjj..', '.jjjjjjjjjj.', '.jjjnnnnjjj.', '.jjjjjjjjjj.', '..jjjjjjjj..',
     '..jjjjjjjj..', '..bbbbbbbb..', '..pppppppp..', '..ppp..ppp..', '..ppp..ppp..', '..pp....pp..',
     '..pp....pp..', '..pp....pp..', '..kk....kk..', '.kkk....kkk.'
+  ],
+  // A stand-in ump (light blue shirt, navy shorts) if the picture doesn't load.
+  ump: [
+    '...hhhhhh...', '..hhhhhhhh..', '..hssssssh..', '...ssssss...', '...skkkks...', '....ssss....',
+    '.jjjjjjjjjj.', 'sjjjjjjjjjjj', 'sjjjjjjjjjjj', 'sjjjjjjjjjj.', '.jjjjjjjjjj.', '..jjjjjjjj..',
+    '..kkkkkkkk..', '..mmmmmmmm..', '..mmmmmmmm..', '..mmm..mmm..', '..mmm..mmm..', '...ss..ss...',
+    '...ss..ss...', '...ss..ss...', '..kkk..kkk..', '.kkkk..kkkk.'
   ],
   catcher: [
     '....mmmmmm....', '...mmmmmmmm...', '....ssssss....', '..jjjjjjjjjj..', '.jjjjjjjjjjjj.', '.jjjnnnnnnjjj.',
@@ -89,6 +97,43 @@ function art(name, color, skin, flip = false) {
   return c;
 }
 
+/**
+ * A picture -> an NES-looking sprite: shrunk to w pixels wide, colors
+ * stepped down, see-through edges made hard, and a dark outline.
+ */
+function pixelate(img, w) {
+  const h = Math.round((img.naturalHeight * w) / img.naturalWidth);
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  const x = c.getContext('2d');
+  x.imageSmoothingEnabled = true;
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(img, 0, 0, w, h);
+  let data;
+  try { data = x.getImageData(0, 0, w, h); } catch { return null; }
+  const d = data.data;
+  const step = (v) => Math.min(255, Math.floor(v / 32) * 32 + 16);
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] = step(d[i]); d[i + 1] = step(d[i + 1]); d[i + 2] = step(d[i + 2]);
+    d[i + 3] = d[i + 3] > 110 ? 255 : 0;
+  }
+  x.putImageData(data, 0, 0);
+  const out = document.createElement('canvas');
+  out.width = w + 2;
+  out.height = h + 2;
+  const o = out.getContext('2d');
+  const solid = (i, j) => i >= 0 && j >= 0 && i < w && j < h && d[(j * w + i) * 4 + 3] > 0;
+  o.fillStyle = 'rgba(20,18,14,0.75)';
+  for (let j = -1; j <= h; j += 1) {
+    for (let i = -1; i <= w; i += 1) {
+      if (!solid(i, j) && (solid(i - 1, j) || solid(i + 1, j) || solid(i, j - 1) || solid(i, j + 1))) o.fillRect(i + 1, j + 1, 1, 1);
+    }
+  }
+  o.drawImage(c, 1, 1);
+  return out;
+}
+
 const lerp = (a, b, t) => a + (b - a) * t;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 function seeded(seed) { return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }
@@ -123,6 +168,11 @@ export class ArcadeView {
     this.pctx = this.pv.getContext('2d');
     this.pctx.imageSmoothingEnabled = false;
     this.pvBg = drawPitchBackground();
+    // Chris the ump: the same picture Career Mode uses, boiled down to 8-bit.
+    this.umpSprite = null;
+    const img = new Image();
+    img.onload = () => { this.umpSprite = pixelate(img, 30); };
+    img.src = UMP_IMG;
     this.cam = { x: W / 2, y: H / 2, z: 1 };
     this.lastView = null;
     this.flash = 0;
@@ -288,15 +338,17 @@ export class ArcadeView {
     const cimg = art('catcher', def.color, skinOf(def.field.C));
     x.drawImage(cimg, Math.round(CAM.cx - cimg.width * 0.75), PH - Math.round(cimg.height * 1.5) + 2, Math.round(cimg.width * 1.5), Math.round(cimg.height * 1.5));
 
+    // Flat or illegal: Chris the ump pops up and yells it, like in the other two games.
+    if (pa?.ump && ph === 'after') this.drawUmp(x, pa.ump, pa.t);
     // The ump's call.
-    if (pa?.call && ph === 'after') {
+    else if (pa?.call && ph === 'after') {
       const strike = /STRIKE|FOUL/.test(pa.call);
       textBox(x, pa.call, PW / 2, 34, { size: 8, color: strike ? '#ffd84a' : '#9fe870' });
     }
     // Who's up (the DOM has the names; this is the NES touch).
     if (ph === 'ready' && pa.t < 1.4) textBox(x, nameTag(batter.name), PW / 2, 18, { size: 6, color: '#ffffff' });
 
-    if (humanFields(g) && (ph === 'ready' || ph === 'windup')) this.drawArcMeter(x, pa);
+    if (humanFields(g) && pa && ph !== 'inplay') this.drawArcMeter(x, pa);
 
     const ctx = this.ctx;
     ctx.drawImage(this.pv, 0, 0, PW, PH, 0, 0, W, H);
@@ -339,7 +391,47 @@ export class ArcadeView {
     x.fillRect(X, toY(ARC.max), 4, toY(ARC.min) - toY(ARC.max));
     x.fillStyle = '#ffd84a';
     x.fillRect(X - 3, Math.round(toY(pa.aim.h)) - 1, 10, 2);
+    // Once it's thrown: where the top of the arc really was (white tick), which can miss the aim.
+    const ball = pa.ball;
+    if (ball && (pa.phase === 'flight' || pa.phase === 'after')) {
+      const ty = Math.round(toY(clamp(ball.apex, AIM.hMin, AIM.hMax)));
+      x.fillStyle = '#ffffff';
+      x.fillRect(X - 5, ty - 1, 14, 2);
+      x.fillRect(X - 7, ty - 2, 2, 4);
+    }
     textBox(x, 'ARC', X + 2, top - 10, { size: 5, color: '#ffffff', pad: 1 });
+  }
+
+  /** Chris the ump: up from the bottom right, pointing, with the call in a bubble. */
+  drawUmp(x, text, t) {
+    const img = this.umpSprite || art('ump', '#a9c6e8', '#e2b48c');
+    const pop = clamp(t / 0.16, 0, 1);
+    const bounce = t < 0.16 ? 0 : Math.max(0, Math.sin((t - 0.16) * 18) * 3 * (1 - (t - 0.16) * 3));
+    const w = img.width;
+    const h = img.height;
+    const left = PW - w - 4;
+    const topY = Math.round(PH - h * pop + 6 - bounce);
+    x.drawImage(img, left, topY);
+    if (pop < 1) return;
+    // The bubble, to his left, tail toward his head.
+    x.save();
+    x.font = `9px ${FONT}`;
+    x.textBaseline = 'middle';
+    const tw = Math.ceil(x.measureText(text).width);
+    const bw = tw + 12;
+    const bh = 18;
+    const bx = left - bw - 2;
+    const by = topY + 2;
+    x.fillStyle = '#ffffff';
+    x.fillRect(bx, by, bw, bh);
+    x.fillStyle = '#b3261e';
+    x.fillRect(bx, by, bw, 2); x.fillRect(bx, by + bh - 2, bw, 2); x.fillRect(bx, by, 2, bh); x.fillRect(bx + bw - 2, by, 2, bh);
+    x.fillStyle = '#ffffff';
+    x.fillRect(bx + bw - 2, by + 5, 6, 5);
+    x.fillStyle = '#b3261e';
+    x.fillRect(bx + bw + 2, by + 6, 2, 2);
+    x.fillText(text, bx + 6, by + bh / 2 + 1);
+    x.restore();
   }
 
   // ---- Field view ------------------------------------------------------------

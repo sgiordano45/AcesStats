@@ -148,8 +148,11 @@ function renderSetup() {
   });
 }
 
-function controlsCard() {
-  return `<details class="aces-card ar-card ar-help">
+const HELP = 'acesArcade.help';
+function helpOpen() { try { return localStorage.getItem(HELP) !== 'closed'; } catch { return true; } }
+
+function controlsCard({ open = false } = {}) {
+  return `<details class="aces-card ar-card ar-help"${open ? ' open' : ''}>
     <summary><strong>How to play</strong></summary>
     <table class="ar-keys">
       <thead><tr><th></th><th>Keyboard</th><th>Phone</th></tr></thead>
@@ -165,9 +168,9 @@ function controlsCard() {
     <h3 class="ar-h3">Running</h3>
     <p>Your batter runs to first by himself, and forced runners go. <b>B</b> sends every runner one more base; <b>A</b> sends them back. Hold a direction to pick one runner: <b>up</b> the runner going to second, <b>left</b> to third, <b>down</b> home. After a catch, runners go back to tag up on their own.</p>
     <h3 class="ar-h3">Pitching</h3>
-    <p>Left and right aim where it lands, up and down set the arc (the meter shows the legal 6 to 12 ft). <b>A</b> pitches. Tap left or right while it's in the air to bend it a little.</p>
+    <p>Left and right aim where it lands, up and down set the arc (the meter shows the legal 6 to 12 ft). <b>A</b> pitches. Your pitcher's rating decides how close it comes to what you aimed: the white mark on the meter shows where the arc really topped out, so aiming at the edge of the legal band is a risk. Hold left or right early in its flight to bend it a little. Flat or too high, and Chris the ump lets you know.</p>
     <h3 class="ar-h3">Fielding</h3>
-    <p>You run the fielder with the arrow over his head, the one nearest the ball. Catch it by getting to it. Then throw: <b>A</b> plus a direction, like the bases on the diamond: <b>right</b> first, <b>up</b> second, <b>left</b> third, <b>down</b> home. <b>A</b> alone throws ahead of the lead runner. Step on a bag for a force, touch a runner for a tag. <b>B</b> plus a direction runs him to that bag.</p>
+    <p>You run the fielder with the arrow over his head, the one nearest the ball. <b>B</b> switches to the next fielder (nearest the ball first). Catch it by getting to it. Then throw: <b>A</b> plus a direction, like the bases on the diamond: <b>right</b> first, <b>up</b> second, <b>left</b> third, <b>down</b> home. <b>A</b> alone throws ahead of the lead runner. Step on a bag for a force, touch a runner for a tag. <b>B</b> plus a direction runs him to that bag.</p>
     <h3 class="ar-h3">Senior Field</h3>
     <p>Over the right-field fence is a home run. Through the gap in the right-center fence is an automatic triple. Past the next diamond's dugout down the left-field line is a ground-rule double. Seven-inning games use the mercy rule: 15 after four, 12 after five.</p>
   </details>`;
@@ -220,6 +223,10 @@ function startGame() {
   $('arCond').textContent = CONDITIONS[conditions]?.label || '';
   $('arCond').hidden = conditions === 'perfect';
   updateSoundBtn();
+  $('arHelpGame').innerHTML = controlsCard({ open: helpOpen() });
+  $('arHelpGame').querySelector('details').addEventListener('toggle', (e) => {
+    try { localStorage.setItem(HELP, e.target.open ? 'open' : 'closed'); } catch { /* private mode */ }
+  });
   S.pad.clear();
   S.pad.enabled = true;
   document.body.classList.add('ar-playing');
@@ -286,12 +293,12 @@ function hint(g) {
     if (humanFields(g)) {
       const b = g.play.ball;
       if (b.state === 'held' && b.holder === g.play.controlled) return 'Throw: A + → first, ↑ second, ← third, ↓ home. A alone: ahead of the lead runner. Or carry it: run to the bag.';
-      return 'Run your fielder (arrow over his head) to the ball.';
+      return 'Run your fielder (arrow over his head) to the ball. B: switch to the next fielder.';
     }
     return 'B: run one more base. A: go back. Hold ↑ ← ↓ to pick the runner going to 2nd, 3rd or home.';
   }
   if (humanBats(g)) return 'Left/right: move in the box. A: swing (hold ↑ to lift it, ↓ to chop it). Watch the shadow.';
-  return 'Left/right: where it lands. Up/down: the arc (6 to 12 ft is legal). A: pitch. Left/right in flight: bend it.';
+  return 'Left/right: where it lands. Up/down: the arc (6 to 12 ft is legal). A: pitch. Left/right early in flight: bend it a little.';
 }
 
 function renderHud(g) {
