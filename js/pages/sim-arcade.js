@@ -1,0 +1,418 @@
+// js/pages/sim-arcade.js
+// sim-arcade.html: Backyard Aces Arcade. Pick two of this season's teams and
+// play a real-time, NES-style game at Senior Field: pitch it, swing it,
+// field it and run the bases yourself (or watch the computer play itself).
+//
+// The game: js/features/arcade/engine.js (rules and physics, no DOM).
+// Drawing: js/features/arcade/render.js. Controls: js/features/arcade/input.js.
+// Teams and ratings: the same pool as Backyard Aces Softball (js/data/sim.js).
+// Only the person's arcade record is kept, in this browser (acesArcade.v1).
+
+import { initPage, pageReady } from '../core/app.js';
+import { loadSimPool } from '../data/sim.js';
+import { SLOTS, reviveLeague } from '../domain/sim-ratings.js';
+import { battingOrder, CONDITIONS, randomConditions } from '../domain/sim-engine.js';
+import { bestNine } from '../domain/sim-teams.js';
+import { seasonLabel } from '../domain/season-ids.js';
+import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
+import {
+  createGame, step, takeEvents, INNINGS_CHOICES, DIFFICULTY,
+  currentBatter, currentPitcher, humanBats, humanFields, batTeam, fieldTeam, ipText
+} from '../features/arcade/engine.js';
+import { ArcadeView } from '../features/arcade/render.js';
+import { Pad } from '../features/arcade/input.js';
+import { Sfx, soundFor } from '../features/arcade/sound.js';
+
+const $ = (id) => document.getElementById(id);
+const STORE = 'acesArcade.v1';
+
+const TEAM_HEX = {
+  green: '#2d7d32', gold: '#CFB53B', carolina: '#4b9cd3', teal: '#008080', black: '#1a1a1a', purple: '#7b1fa2',
+  army: '#654321', silver: '#757575', orange: '#f57c00', blue: '#1976d2', red: '#d32f2f', white: '#e9e6dc'
+};
+const SPARE = ['#2d7d32', '#d32f2f', '#1976d2', '#f57c00', '#7b1fa2', '#008080'];
+const capWords = (s) => String(s).replace(/\b\w/g, (c) => c.toUpperCase());
+const colorOf = (team) => TEAM_HEX[String(team).toLowerCase()] || '#5b6770';
+
+const S = {
+  pool: null,
+  teams: [],          // this season's catalog entries
+  profile: null,
+  game: null,
+  view: null,
+  pad: null,
+  sfx: new Sfx(),
+  raf: 0,
+  last: 0,
+  acc: 0,
+  setup: null,        // the choices, for a rematch
+  hud: '',
+  pending: {}         // button presses not yet given to the game
+};
+
+// ---------------------------------------------------------------------------
+// Record (this browser)
+// ---------------------------------------------------------------------------
+
+function readRecord() {
+  try { return JSON.parse(localStorage.getItem(STORE)) || { w: 0, l: 0, t: 0, games: [] }; } catch { return { w: 0, l: 0, t: 0, games: [] }; }
+}
+function saveResult(g) {
+  if (g.human === null) return;
+  const r = readRecord();
+  const mine = g.score[g.human];
+  const theirs = g.score[1 - g.human];
+  if (mine > theirs) r.w += 1; else if (mine < theirs) r.l += 1; else r.t += 1;
+  r.games = [{ at: Date.now(), you: g.teams[g.human].name, opp: g.teams[1 - g.human].name, score: `${mine}-${theirs}`, diff: g.difficulty }, ...(r.games || [])].slice(0, 10);
+  try { localStorage.setItem(STORE, JSON.stringify(r)); } catch { /* private mode */ }
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+function show(which) {
+  for (const id of ['arSetup', 'arGame', 'arFinal']) $(id).hidden = id !== which;
+}
+
+function teamOptions(selected) {
+  return S.teams.map((t) => `<option value="${esc(t.key)}"${t.key === selected ? ' selected' : ''}>${esc(capWords(t.team))}</option>`).join('');
+}
+
+function renderSetup() {
+  show('arSetup');
+  const prev = S.setup || {};
+  const linked = S.profile?.linkedPlayer ? S.pool.players.find((p) => p.name === S.profile.linkedPlayer) : null;
+  const mineKey = prev.you || S.teams.find((t) => linked && t.team === String(linked.team).toLowerCase())?.key || S.teams[0]?.key;
+  const oppKey = prev.opp || S.teams.find((t) => t.key !== mineKey)?.key;
+  const rec = readRecord();
+  $('arSetup').innerHTML = `
+    <div class="aces-card ar-card">
+      <h2 class="aces-card-title">Pick the matchup</h2>
+      <div class="ar-form">
+        <div class="aces-field"><label class="aces-label" for="arYou">Your team</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arYou">${teamOptions(mineKey)}</select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arOpp">Opponent</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arOpp">${teamOptions(oppKey)}</select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arSide">You are</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arSide">
+            <option value="0"${prev.side === 0 ? ' selected' : ''}>Away (bat first)</option>
+            <option value="1"${prev.side === 1 ? ' selected' : ''}>Home (bat last)</option></select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arInnings">Innings</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arInnings">
+            ${INNINGS_CHOICES.map((n) => `<option value="${n}"${(prev.innings || 3) === n ? ' selected' : ''}>${n}${n === 7 ? ' (mercy rule on)' : ''}</option>`).join('')}</select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arDiff">Computer</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arDiff">
+            ${Object.entries(DIFFICULTY).map(([k, d]) => `<option value="${k}"${(prev.difficulty || 'pro') === k ? ' selected' : ''}>${d.label}</option>`).join('')}</select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arWeather">Conditions</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arWeather">
+            <option value="perfect"${prev.weather !== 'random' ? ' selected' : ''}>Sunny and calm</option>
+            <option value="random"${prev.weather === 'random' ? ' selected' : ''}>Whatever the day brings</option></select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arZoom">Camera</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arZoom">
+            <option value="close"${prev.zoom !== 'whole' ? ' selected' : ''}>Close, follows the ball</option>
+            <option value="whole"${prev.zoom === 'whole' ? ' selected' : ''}>Whole field</option></select></span></div>
+        <div class="aces-field"><label class="aces-label" for="arMode">Players</label>
+          <span class="aces-select-wrap"><select class="aces-select" id="arMode">
+            <option value="play"${prev.mode !== 'watch' ? ' selected' : ''}>You vs the computer</option>
+            <option value="watch"${prev.mode === 'watch' ? ' selected' : ''}>Watch the computer play itself</option></select></span></div>
+      </div>
+      <label class="ar-check"><input type="checkbox" id="arAssist"${prev.assist === false ? '' : ' checked'}>
+        Assist: your fielders run to the ball and your runners take the sure extra base on their own. You can always take over.</label>
+      <p class="ar-note" id="arNote"></p>
+      <button class="aces-btn is-primary ar-go" type="button" id="arGo">Play ball</button>
+      ${rec.w + rec.l + rec.t ? `<p class="ar-note">Your arcade record on this device: <strong>${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''}</strong></p>` : ''}
+    </div>
+    ${controlsCard()}`;
+  const note = () => {
+    const same = $('arYou').value === $('arOpp').value;
+    $('arNote').textContent = same ? 'Same team on both sides: the visitors wear road grays.' : '';
+  };
+  $('arYou').addEventListener('change', note);
+  $('arOpp').addEventListener('change', note);
+  note();
+  $('arGo').addEventListener('click', () => {
+    S.sfx.unlock();
+    S.setup = {
+      you: $('arYou').value,
+      opp: $('arOpp').value,
+      side: Number($('arSide').value),
+      innings: Number($('arInnings').value),
+      difficulty: $('arDiff').value,
+      weather: $('arWeather').value,
+      zoom: $('arZoom').value,
+      mode: $('arMode').value,
+      assist: $('arAssist').checked
+    };
+    startGame();
+  });
+}
+
+function controlsCard() {
+  return `<details class="aces-card ar-card ar-help">
+    <summary><strong>How to play</strong></summary>
+    <table class="ar-keys">
+      <thead><tr><th></th><th>Keyboard</th><th>Phone</th></tr></thead>
+      <tbody>
+        <tr><td>Move</td><td>Arrow keys or WASD</td><td>The pad</td></tr>
+        <tr><td>A</td><td>Z or Space</td><td>A</td></tr>
+        <tr><td>B</td><td>X</td><td>B</td></tr>
+        <tr><td>Pause</td><td>Enter or P</td><td>Pause</td></tr>
+      </tbody>
+    </table>
+    <h3 class="ar-h3">Batting</h3>
+    <p>Left and right move you in the box before the pitch. Press <b>A</b> to swing as the ball comes down over the plate: early pulls it, late goes the other way. Hold <b>up</b> as you swing to lift it, <b>down</b> to chop it. Watch the shadow: it shows where the ball will land. Let it go if it's short, long or wide, or the arc is flat (under 6 ft) or too high (over 12 ft). The count starts 1-1, and a foul with two strikes is out.</p>
+    <h3 class="ar-h3">Running</h3>
+    <p>Your batter runs to first by himself, and forced runners go. <b>B</b> sends every runner one more base; <b>A</b> sends them back. Hold a direction to pick one runner: <b>up</b> the runner going to second, <b>left</b> to third, <b>down</b> home. After a catch, runners go back to tag up on their own.</p>
+    <h3 class="ar-h3">Pitching</h3>
+    <p>Left and right aim where it lands, up and down set the arc (the meter shows the legal 6 to 12 ft). <b>A</b> pitches. Tap left or right while it's in the air to bend it a little.</p>
+    <h3 class="ar-h3">Fielding</h3>
+    <p>You run the fielder with the arrow over his head, the one nearest the ball. Catch it by getting to it. Then throw: <b>A</b> plus a direction, like the bases on the diamond: <b>right</b> first, <b>up</b> second, <b>left</b> third, <b>down</b> home. <b>A</b> alone throws ahead of the lead runner. Step on a bag for a force, touch a runner for a tag. <b>B</b> plus a direction runs him to that bag.</p>
+    <h3 class="ar-h3">Senior Field</h3>
+    <p>Over the right-field fence is a home run. Through the gap in the right-center fence is an automatic triple. Past the next diamond's dugout down the left-field line is a ground-rule double. Seven-inning games use the mercy rule: 15 after four, 12 after five.</p>
+  </details>`;
+}
+
+// ---------------------------------------------------------------------------
+// The game
+// ---------------------------------------------------------------------------
+
+function sideFor(entry, { road = false, avoid = null } = {}) {
+  const players = S.pool.buildTeam(entry).map((p) => ({ ...p }));
+  const { nine, field } = bestNine(players, { slots: [...SLOTS] });
+  const nineP = nine.map((id) => players.find((p) => p.id === id));
+  let color = colorOf(entry.team);
+  if (road) color = '#9aa0a6';
+  if (avoid && color === avoid) color = SPARE.find((c) => c !== avoid);
+  const name = capWords(entry.team);
+  return { name, short: name.toUpperCase(), color, players, lineup: battingOrder(nineP), field };
+}
+
+function startGame() {
+  const st = S.setup;
+  const you = S.teams.find((t) => t.key === st.you);
+  const opp = S.teams.find((t) => t.key === st.opp);
+  if (!you || !opp) return;
+  const mine = sideFor(you);
+  const theirs = sideFor(opp, { road: false, avoid: mine.color });
+  if (you.key === opp.key) {
+    // Same team twice: the visitors wear grays.
+    (st.side === 0 ? mine : theirs).color = '#9aa0a6';
+  }
+  const away = st.side === 0 ? mine : theirs;
+  const home = st.side === 0 ? theirs : mine;
+  if (away.color === home.color) away.color = '#9aa0a6';
+  const conditions = st.weather === 'random' ? randomConditions() : 'perfect';
+  S.game = createGame({
+    away, home,
+    human: st.mode === 'watch' ? null : st.side,
+    innings: st.innings,
+    difficulty: st.difficulty,
+    assist: st.assist,
+    conditions
+  });
+  S.hud = '';
+  S.pending = {};
+  show('arGame');
+  if (!S.view) S.view = new ArcadeView($('arCanvas'), { zoom: st.zoom });
+  else S.view.setZoom(st.zoom);
+  S.view.lastView = null;
+  $('arCond').textContent = CONDITIONS[conditions]?.label || '';
+  $('arCond').hidden = conditions === 'perfect';
+  updateSoundBtn();
+  S.pad.clear();
+  S.pad.enabled = true;
+  document.body.classList.add('ar-playing');
+  $('arGame').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  S.last = performance.now();
+  S.acc = 0;
+  cancelAnimationFrame(S.raf);
+  S.raf = requestAnimationFrame(loop);
+}
+
+const DT = 1 / 60;
+function loop(now) {
+  S.raf = requestAnimationFrame(loop);
+  const g = S.game;
+  if (!g) return;
+  const frame = Math.min(0.1, (now - S.last) / 1000);
+  S.last = now;
+  const inp = S.pad.read();
+  if (inp.pressed.start) togglePause();
+  if (inp.pressed.a || inp.pressed.b) S.sfx.unlock();
+  // A press waits for the next game step (on a fast screen a frame can go by without one).
+  for (const [k, v] of Object.entries(inp.pressed)) if (v) S.pending[k] = true;
+  if (!g.paused) {
+    S.acc += frame;
+    while (S.acc >= DT) {
+      step(g, DT, { held: inp.held, pressed: S.pending });
+      S.pending = {};
+      S.acc -= DT;
+    }
+    for (const e of takeEvents(g)) {
+      const s = soundFor(e);
+      if (s) S.sfx.play(s);
+      if (e.type === 'final') setTimeout(() => finish(), 1600);
+    }
+  }
+  S.view.draw(g, frame);
+  renderHud(g);
+}
+
+function togglePause() {
+  const g = S.game;
+  if (!g || g.over) return;
+  g.paused = !g.paused;
+  $('arPause').textContent = g.paused ? 'Resume' : 'Pause';
+  $('arPause').setAttribute('aria-pressed', String(g.paused));
+}
+
+function basesSvg(bases) {
+  const on = (i) => (bases[i] ? 'is-on' : '');
+  return `<svg class="ar-bases" viewBox="0 0 40 30" aria-hidden="true">
+    <rect class="${on(1)}" x="15" y="2" width="10" height="10" transform="rotate(45 20 7)"/>
+    <rect class="${on(2)}" x="3" y="13" width="10" height="10" transform="rotate(45 8 18)"/>
+    <rect class="${on(0)}" x="27" y="13" width="10" height="10" transform="rotate(45 32 18)"/></svg>`;
+}
+
+function avgOf(p) {
+  const l = p?.line;
+  return l && l.ab > 0 ? fmtAvg(l.h / l.ab) : '';
+}
+
+function hint(g) {
+  if (g.human === null) return 'Watching the computer play itself.';
+  if (g.view === 'field' && g.play) {
+    if (humanFields(g)) {
+      const b = g.play.ball;
+      if (b.state === 'held' && b.holder === g.play.controlled) return 'Throw: A + → first, ↑ second, ← third, ↓ home. A alone: ahead of the lead runner. Or carry it: run to the bag.';
+      return 'Run your fielder (arrow over his head) to the ball.';
+    }
+    return 'B: run one more base. A: go back. Hold ↑ ← ↓ to pick the runner going to 2nd, 3rd or home.';
+  }
+  if (humanBats(g)) return 'Left/right: move in the box. A: swing (hold ↑ to lift it, ↓ to chop it). Watch the shadow.';
+  return 'Left/right: where it lands. Up/down: the arc (6 to 12 ft is legal). A: pitch. Left/right in flight: bend it.';
+}
+
+function renderHud(g) {
+  const b = currentBatter(g);
+  const p = currentPitcher(g);
+  const [aw, hm] = g.teams;
+  const arrow = g.half ? '▼' : '▲';
+  const outs = [0, 1, 2].map((i) => `<i class="${i < g.outs ? 'is-on' : ''}"></i>`).join('');
+  const key = JSON.stringify([g.score, g.inning, g.half, g.outs, g.count, g.bases, b.id, p.id, g.view, g.play?.ball?.state, g.play?.controlled?.slot, g.over]);
+  if (key === S.hud) return;
+  S.hud = key;
+  const team = (t, i) => `<div class="ar-team${g.half === i && !g.over ? ' is-up' : ''}">
+    <span class="ar-sw" style="background:${esc(t.color)}"></span><span class="ar-tn">${esc(t.name)}</span><b>${g.score[i]}</b></div>`;
+  $('arBoard').innerHTML = `
+    <div class="ar-teams">${team(aw, 0)}${team(hm, 1)}</div>
+    <div class="ar-state">
+      <span class="ar-inn">${g.over ? 'FINAL' : `${arrow} ${g.inning}`}</span>
+      <span class="ar-outs" aria-label="${g.outs} out">${outs}</span>
+      <span class="ar-count">${g.count.balls}-${g.count.strikes}</span>
+      ${basesSvg(g.bases)}
+    </div>`;
+  const bt = batTeam(g).box[b.id];
+  const today = bt && (bt.ab || bt.bb) ? ` · ${bt.h}-for-${bt.ab}` : '';
+  $('arMatch').innerHTML = `<span><span class="ar-k">AB</span> ${esc(b.name)} <span class="ar-dim">${avgOf(b)}${today}</span></span>
+    <span><span class="ar-k">P</span> ${esc(p.name)}</span>`;
+  $('arHint').textContent = hint(g);
+}
+
+// ---------------------------------------------------------------------------
+// Final
+// ---------------------------------------------------------------------------
+
+function finish() {
+  const g = S.game;
+  if (!g || $('arGame').hidden) return;
+  cancelAnimationFrame(S.raf);
+  S.pad.enabled = false;
+  document.body.classList.remove('ar-playing');
+  saveResult(g);
+  show('arFinal');
+  const n = Math.max(g.innings, g.line[0].length, g.line[1].length);
+  const cells = (i) => Array.from({ length: n }, (_, k) => `<td>${g.line[i][k] ?? (k < g.line[i].length ? 0 : 'x')}</td>`).join('');
+  const lineRow = (t, i) => `<tr><th scope="row"><span class="ar-sw" style="background:${esc(t.color)}"></span>${esc(t.name)}</th>${cells(i)}<td><b>${g.score[i]}</b></td><td>${t.hits}</td></tr>`;
+  const box = (t) => {
+    const rows = t.lineup.map((id) => {
+      const p = t.roster[id];
+      const s = t.box[id];
+      return `<tr><th scope="row">${esc(p.name)}</th><td>${s.ab}</td><td>${s.r}</td><td>${s.h}</td><td>${s.rbi}</td><td>${s.hr}</td><td>${s.bb}</td><td>${s.so}</td></tr>`;
+    }).join('');
+    const pid = t.field.P;
+    return `<div class="aces-table-wrap"><table class="aces-table ar-box"><caption>${esc(t.name)}</caption>
+      <thead><tr><th scope="col">Batter</th><th>AB</th><th>R</th><th>H</th><th>RBI</th><th>HR</th><th>BB</th><th>SO</th></tr></thead>
+      <tbody>${rows}</tbody></table></div>
+      <p class="ar-note">Pitching: ${esc(t.roster[pid].name)}, ${ipText(t.pit.outs)} IP, ${t.pit.r} R, ${t.pit.h} H, ${t.pit.bb} BB, ${t.pit.so} SO</p>`;
+  };
+  let head = 'Final';
+  if (g.human !== null) {
+    const mine = g.score[g.human];
+    const theirs = g.score[1 - g.human];
+    head = mine > theirs ? 'You win!' : mine < theirs ? 'You lose' : 'Tie game';
+  }
+  const rec = readRecord();
+  $('arFinal').innerHTML = `
+    <div class="aces-card ar-card">
+      <h2 class="aces-card-title">${esc(head)}</h2>
+      <div class="aces-table-wrap"><table class="aces-table ar-line">
+        <thead><tr><th scope="col"></th>${Array.from({ length: n }, (_, k) => `<th>${k + 1}</th>`).join('')}<th>R</th><th>H</th></tr></thead>
+        <tbody>${lineRow(g.teams[0], 0)}${lineRow(g.teams[1], 1)}</tbody></table></div>
+      <div class="ar-actions">
+        <button class="aces-btn is-primary" type="button" id="arAgain">Rematch</button>
+        <button class="aces-btn" type="button" id="arNew">New matchup</button>
+      </div>
+      ${g.human !== null ? `<p class="ar-note">Your arcade record on this device: <strong>${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''}</strong></p>` : ''}
+    </div>
+    <div class="aces-card ar-card">${box(g.teams[0])}${box(g.teams[1])}</div>
+    <div class="aces-card ar-card"><h2 class="aces-card-title">Play-by-play</h2><ol class="ar-log">${g.log.map((l) => `<li><span class="ar-dim">${l.half ? 'B' : 'T'}${l.inning}</span> ${esc(l.text)}</li>`).join('')}</ol></div>`;
+  $('arAgain').addEventListener('click', () => startGame());
+  $('arNew').addEventListener('click', () => { S.game = null; renderSetup(); });
+}
+
+function quit() {
+  cancelAnimationFrame(S.raf);
+  S.game = null;
+  S.pad.enabled = false;
+  document.body.classList.remove('ar-playing');
+  renderSetup();
+}
+
+function updateSoundBtn() {
+  $('arSound').textContent = S.sfx.on ? 'Sound on' : 'Sound off';
+  $('arSound').setAttribute('aria-pressed', String(S.sfx.on));
+}
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+
+const { profile } = await initPage({ title: 'Backyard Aces Arcade' });
+S.profile = profile;
+S.pad = new Pad({ dpad: $('arDpad'), a: $('arA'), b: $('arB'), start: $('arStart') });
+S.pad.enabled = false;
+$('arPause').addEventListener('click', togglePause);
+$('arQuit').addEventListener('click', quit);
+$('arSound').addEventListener('click', () => { S.sfx.toggle(); updateSoundBtn(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && S.game && !S.game.paused && !S.game.over) togglePause(); });
+// The pixel font, before the first frame draws text with it.
+document.fonts?.load?.('10px "Press Start 2P"').catch(() => {});
+
+try {
+  S.pool = await loadSimPool();
+} catch (err) {
+  console.error('[arcade]', err);
+}
+if (S.pool?.league && !S.pool.league.est) S.pool.league = reviveLeague(S.pool.league);
+S.teams = (S.pool?.teams || []).filter((t) => t.seasonId === S.pool.seasonId && t.ids.length >= SLOTS.length)
+  .sort((a, b) => a.team.localeCompare(b.team));
+if (S.teams.length < 1) {
+  $('arSetup').innerHTML = '<div class="aces-card"><p class="aces-empty">The arcade needs this season\'s rosters. Check back once they\'re set.</p></div>';
+  show('arSetup');
+} else {
+  $('arSeason').textContent = `${seasonLabel(S.pool.seasonId)} rosters, rated from their real stats`;
+  renderSetup();
+}
+pageReady();

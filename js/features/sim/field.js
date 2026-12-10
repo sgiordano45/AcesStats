@@ -20,7 +20,7 @@ export const H = 478;
 // Each park has its own framing (pixels per foot, and where home plate sits).
 // Senior Field shows about -185..157 ft across and -22..345 deep; Field of
 // Dreams, with its 280-ft left-field line, about -220..201 across and -25..426 deep.
-const VIEWS = { senior: { scale: 1.3, homeX: 241, homeY: 449 }, dreams: { scale: 1.06, homeX: 233, homeY: 452 } };
+export const VIEWS = { senior: { scale: 1.3, homeX: 241, homeY: 449 }, dreams: { scale: 1.06, homeX: 233, homeY: 452 } };
 export let SCALE = VIEWS.senior.scale;
 let HOME_X = VIEWS.senior.homeX;
 let HOME_Y = VIEWS.senior.homeY;
@@ -101,7 +101,7 @@ function shade(hex, f) {
 }
 
 const spriteCache = new Map();
-function sprite(name, color, skin, pants = COLORS.pants) {
+export function sprite(name, color, skin, pants = COLORS.pants) {
   const key = `${name}|${color}|${skin}|${pants}`;
   if (spriteCache.has(key)) return spriteCache.get(key);
   const rows = SPRITES[name];
@@ -125,7 +125,7 @@ function sprite(name, color, skin, pants = COLORS.pants) {
 }
 
 // A steady skin tone per player so the same guy looks the same all game.
-const skinOf = (id) => {
+export const skinOf = (id) => {
   let h = 0;
   for (const ch of String(id || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return h % 4 === 0 ? COLORS.skin2 : COLORS.skin;
