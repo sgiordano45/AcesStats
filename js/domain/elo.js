@@ -34,7 +34,7 @@ export const ELO = Object.freeze({
   MOV: true          // margin-of-victory multiplier
 });
 
-export const HIDDEN_TEAMS = new Set(['kings']);
+export const HIDDEN_TEAMS = new Set(['kings', 'sofa kings', 'sofa_kings']);   // the guest team's name varies by season
 const shown = (map) => new Map([...map].filter(([t]) => !HIDDEN_TEAMS.has(t)));
 
 const key = (team) => String(team || '').toLowerCase().trim();

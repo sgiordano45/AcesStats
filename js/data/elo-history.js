@@ -12,7 +12,7 @@ import { getSeasons } from '../core/config.js';
 import { getSeasonGames } from './games.js';
 import { runElo, seasonWeeks } from '../domain/elo.js';
 
-const STORE_KEY = 'aces.powerRanks.v3';   // v3: guest teams rated but not listed
+const STORE_KEY = 'aces.powerRanks.v4';   // v4: guest teams (Kings, Sofa Kings) rated but not listed
 const STORE_HOURS = 6;
 
 let eloPromise = null;
