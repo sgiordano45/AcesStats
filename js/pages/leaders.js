@@ -4,15 +4,19 @@
 // from js/ui/batting-stats.js and js/ui/pitching-stats.js; rate stats use the
 // shared minimums (js/domain/stats.js).
 //
-// URL: leaders.html?view=batting|pitching|milestones&scope=career|best|season&season=2026-fall
+// URL: leaders.html?view=batting|pitching|milestones|records&scope=career|best|season&season=2026-fall
 // view=milestones replaced milestones.html; view=pitching replaced pitching_leaders.html.
+// view=records: single-game records, players from game-level stats (2025 on)
+// and teams from every scored game (js/data/game-records.js).
+
+
 
 import { initPage, pageReady, showPageError } from '../core/app.js';
 import { getAllPlayerStatsOptimized } from '../data/player-stats.js';
 import { applyTeamGames } from '../data/team-games.js';
 import { escapeHtml as esc, fmtAvg, fmtRate, formatIP } from '../ui/format.js';
 import { icon } from '../ui/icons.js';
-import { battingLine, era, QUALIFIERS, isQualifiedBatter, isQualifiedPitcher, qualifierLabel } from '../domain/stats.js';
+import { battingLine, era, QUALIFIERS, isQualifiedBatter, isQualifiedPitcher, qualifierLabel, plusStats } from '../domain/stats.js';
 import { seasonLabel, sortSeasonIds, seasonHasHitTypes } from '../domain/season-ids.js';
 import { combineRows } from '../ui/table-model.js';
 import { pickDefaultSeason } from '../ui/stat-filters.js';
@@ -21,10 +25,12 @@ import { buildBattingRows, battingTableConfig } from '../ui/batting-stats.js';
 import { buildPitchingRows, pitchingTableConfig } from '../ui/pitching-stats.js';
 import { MILESTONES } from '../domain/summary.js';
 import { statIdOf } from '../domain/player-id.js';
+import { loadPlayerGameLines, playerRecords, teamRecords, GAME_RECORDS_FROM } from '../data/game-records.js';
+import { loadElo } from '../data/elo-history.js';
 
 const $ = (id) => document.getElementById(id);
 const TOP = 10;
-const VIEWS = ['batting', 'pitching', 'milestones'];
+const VIEWS = ['batting', 'pitching', 'milestones', 'records'];
 const SCOPES = ['career', 'best', 'season'];
 
 let bat = [];          // player-season batting rows
@@ -85,6 +91,7 @@ function rowsFor(kind) {
 
 const avg = (v) => fmtAvg(v);
 const pa = (r) => r.atBats + r.walks;
+const plusFmt = (v) => String(Math.round(v));
 
 function battingCategories() {
   const career = state.scope === 'career';
@@ -99,6 +106,10 @@ function battingCategories() {
     { title: 'Walks', icon: 'user-check', value: (r) => r.walks },
     { title: 'Batting average', icon: 'percent', value: (r) => (r.atBats ? battingLine(r).avg : null), format: avg, ...qualified },
     { title: 'On-base %', icon: 'chart-bar', value: (r) => (pa(r) ? battingLine(r).obp : null), format: avg, ...qualified },
+    { title: 'BA+', icon: 'scale', value: (r) => plusStats(r).baPlus, format: plusFmt, ...qualified,
+      note: `${qualified.note} \u00b7 100 = league average that season` },
+    { title: 'R/PA+', icon: 'scale', value: (r) => plusStats(r).rpaPlus, format: plusFmt, ...qualified,
+      note: `${qualified.note} \u00b7 100 = league average that season` },
     career
       ? { title: 'AcesBPI (average)', icon: 'star', value: (r) => r.avgBPI, format: (v) => fmtRate(v), ...qualified }
       : { title: 'AcesBPI', icon: 'star', value: (r) => r.acesBPI, format: (v) => fmtRate(v), ...qualified }
@@ -115,7 +126,8 @@ function battingCategories() {
       withNote({ title: 'Home runs', icon: 'flame', value: tracked((r) => r.homeRuns) }),
       withNote({ title: 'RBI', icon: 'handshake', value: tracked((r) => r.rbi) }),
       withNote({ title: 'Slugging', icon: 'trending-up', value: tracked((r) => (r.atBats ? battingLine(r).slg : null)), format: avg, ...qualified }),
-      withNote({ title: 'OPS', icon: 'zap', value: tracked((r) => (r.atBats ? battingLine(r).ops : null)), format: avg, ...qualified })
+      withNote({ title: 'OPS', icon: 'zap', value: tracked((r) => (r.atBats ? battingLine(r).ops : null)), format: avg, ...qualified }),
+      withNote({ title: 'OPS+', icon: 'scale', value: tracked((r) => plusStats(r).opsPlus), format: plusFmt, ...qualified })
     );
   }
   return cats;
@@ -243,6 +255,58 @@ function milestonesHtml() {
 }
 
 // ---------------------------------------------------------------------------
+// Single-game records
+// ---------------------------------------------------------------------------
+
+let players = [];
+
+const shortDay = (key) => {
+  const [y, m, d] = String(key || '').split('-').map(Number);
+  return y ? new Date(y, m - 1, d).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
+};
+const teamDot = (team) => {
+  const k = String(team || '').toLowerCase();
+  return `<span class="aces-team-dot"${TEAM_COLORS.has(k) ? ` data-team-color="${esc(k)}"` : ''}></span>`;
+};
+const cap = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1) : '');
+
+function recordBoard(rec, row) {
+  if (!rec.entries.length) return '';
+  return `<section class="aces-card ld-board">
+    <h2 class="ld-title">${icon(rec.icon)}<span>${esc(rec.title)}</span>${rec.note ? `<small>${esc(rec.note)}</small>` : ''}</h2>
+    <ol class="ld-list">${rec.entries.map((x) => `<li class="ld-row${x.rank <= 3 ? ` is-top is-${x.rank}` : ''}${x.ids && isMe(x) ? ' is-me' : ''}">
+      <span class="ld-rank">${x.rank}</span><span class="ld-name">${row(x)}</span><span class="ld-val">${x.value}</span></li>`).join('')}
+    ${rec.moreTied ? `<li class="ld-row is-extra"><span class="ld-rank"></span><span class="ld-name"><small>and ${rec.moreTied} more tied</small></span><span class="ld-val"></span></li>` : ''}</ol>
+  </section>`;
+}
+
+const playerRow = (x) => `${teamDot(x.team)}<a href="${esc(href({ id: x.id, name: x.name }, 'batting'))}">${esc(x.name)}</a>
+  <small>${esc(`${x.isHome === false ? 'at' : 'vs'} ${cap(x.opponent)} \u00b7 ${shortDay(x.dateKey)}${x.isPlayoff ? ' \u00b7 playoffs' : ''}${x.isSub ? ' \u00b7 sub' : ''}`)}</small>`;
+const teamRow = (x) => x.both
+  ? `${teamDot(x.home)}${esc(x.home)} ${x.homeScore}, ${teamDot(x.away)}${esc(x.away)} ${x.awayScore}
+    <small>${esc(`${shortDay(x.dateKey)}${x.type === 'playoff' ? ' \u00b7 playoffs' : ''}`)}</small>`
+  : `${teamDot(x.team)}<a href="team.html?team=${encodeURIComponent(x.team)}">${esc(x.team)}</a>
+    <small>${esc(`${x.rf}-${x.ra} ${x.teamKey === x.homeKey ? 'vs' : 'at'} ${x.opp} \u00b7 ${shortDay(x.dateKey)}${x.type === 'playoff' ? ' \u00b7 playoffs' : ''}`)}</small>`;
+
+let recordsToken = 0;
+async function renderRecords() {
+  const token = ++recordsToken;
+  const skel = '<div class="aces-card"><span class="aces-skeleton is-title"></span><span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span></div>';
+  $('ldBody').innerHTML = `<h2 class="aces-section-title ld-club-head">${icon('user')}Players</h2><div class="ld-grid" id="ldRecPlayers">${skel}${skel}${skel}</div>
+    <h2 class="aces-section-title ld-club-head">${icon('users')}Teams</h2><div class="ld-grid" id="ldRecTeams">${skel}${skel}</div>`;
+  const fail = (id, what) => { if (token === recordsToken && $(id)) $(id).innerHTML = `<div class="aces-card"><div class="aces-empty"><p>${esc(what)} could not load. Try again in a moment.</p></div></div>`; };
+  loadElo().then((elo) => {
+    if (token !== recordsToken || !$('ldRecTeams')) return;
+    $('ldRecTeams').innerHTML = teamRecords(elo.games).map((r) => recordBoard(r, teamRow)).join('');
+  }).catch((err) => { console.warn('[leaders] team records', err); fail('ldRecTeams', 'Team records'); });
+  loadPlayerGameLines(players).then((lines) => {
+    if (token !== recordsToken || !$('ldRecPlayers')) return;
+    const boards = playerRecords(lines).map((r) => recordBoard(r, playerRow)).join('');
+    $('ldRecPlayers').innerHTML = boards || '<div class="aces-card"><div class="aces-empty"><p>No game-by-game stats yet.</p></div></div>';
+  }).catch((err) => { console.warn('[leaders] player records', err); fail('ldRecPlayers', 'Player records'); });
+}
+
+// ---------------------------------------------------------------------------
 // Controls
 // ---------------------------------------------------------------------------
 
@@ -253,8 +317,8 @@ const SCOPE_TEXT = {
 };
 
 function renderControls() {
-  const ms = state.view === 'milestones';
-  $('ldTabs').innerHTML = [['batting', 'Batting', 'bat'], ['pitching', 'Pitching', 'softball'], ['milestones', 'Milestones', 'award']]
+  const ms = state.view === 'milestones' || state.view === 'records';
+  $('ldTabs').innerHTML = [['batting', 'Batting', 'bat'], ['pitching', 'Pitching', 'softball'], ['milestones', 'Milestones', 'award'], ['records', 'Game records', 'medal']]
     .map(([v, label, ic]) => `<a class="aces-tab" href="?view=${v}" data-view="${v}"${state.view === v ? ' aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`).join('');
   $('ldScope').hidden = ms;
   if (!ms) {
@@ -265,13 +329,16 @@ function renderControls() {
   }
   const kind = state.view === 'batting' ? 'Batting' : 'Pitching';
   const scope = state.scope === 'career' ? 'career' : state.scope === 'best' ? 'best seasons' : seasonLabel(state.season);
-  $('ldTitle').textContent = ms ? 'Career milestones' : `${kind} leaders`;
-  $('ldDesc').textContent = ms
+  $('ldTitle').textContent = state.view === 'records' ? 'Single-game records' : ms ? 'Career milestones' : `${kind} leaders`;
+  $('ldDesc').textContent = state.view === 'records'
+    ? `The best single games: players from ${seasonLabel(GAME_RECORDS_FROM)} on (when game-by-game stats start), teams from every scored game. Ties share a rank.`
+    : ms
     ? 'Every player in each career club, and who is closing in on the next one.'
     : `${state.scope === 'season' ? `Leaders for ${scope}.` : SCOPE_TEXT[state.scope]} Top ${TOP}; ties share a rank.`;
 }
 
 function render() {
+  if (state.view === 'records') { renderRecords(); return; }
   if (state.view === 'milestones') {
     $('ldBody').innerHTML = milestonesHtml() || '<div class="aces-card"><div class="aces-empty"><p>No career stats yet.</p></div></div>';
     return;
@@ -289,8 +356,9 @@ function writeUrl() {
   const p = new URLSearchParams(location.search);
   const set = (k, v, dflt) => (v && v !== dflt ? p.set(k, v) : p.delete(k));
   set('view', state.view, 'batting');
-  set('scope', state.view === 'milestones' ? '' : state.scope, 'career');
-  set('season', state.view !== 'milestones' && state.scope === 'season' ? state.season : '', defaultSeason);
+  const noScope = state.view === 'milestones' || state.view === 'records';
+  set('scope', noScope ? '' : state.scope, 'career');
+  set('season', !noScope && state.scope === 'season' ? state.season : '', defaultSeason);
   const qs = p.toString();
   history.replaceState(history.state, '', `${location.pathname}${qs ? `?${qs}` : ''}${location.hash}`);
 }
@@ -319,7 +387,7 @@ async function main() {
   me = new Set([ctx?.profile?.linkedPlayer, ctx?.profile?.playerId, ctx?.profile?.id, ctx?.profile?.mergedFromProfile,
     (ctx?.profile?.linkedPlayer || ctx?.profile?.mergedFromProfile) ? statIdOf(ctx.profile) : '', ctx?.user?.uid].filter(Boolean));
 
-  const players = await getAllPlayerStatsOptimized();
+  players = await getAllPlayerStatsOptimized();
   bat = buildBattingRows(players);
   pit = buildPitchingRows(players);
 

@@ -8,9 +8,13 @@
 //   Stats     batting and pitching tables (js/ui/table.js) with the shared
 //             Season / Subs filters, as before (?season=, ?subs=, ?view=pitching)
 //   Leaders   the team's all-time leaders (regular rows; subs left out)
+//   Impact    one season: the team's record with and without each player
+//             (js/data/team-impact.js; game-level stats, 2025 on)
+//   Lineups   one season: production by batting-order spot (saved orders,
+//             signed in) and a suggested order (js/data/team-lineups.js)
 //   Photos    the team's folder in teamPhotos, with a viewer
 //
-// URL: team.html?team=Teal[&tab=stats|leaders|photos][&view=pitching]
+// URL: team.html?team=Teal[&tab=stats|leaders|impact|lineups|photos][&view=pitching][&impact=2026-fall][&lineups=2026-fall]
 // This season's roster and schedule are on current-season-team.html.
 
 import { initPage, pageReady, showPageState, showPageError, siteUrl } from '../core/app.js';
@@ -29,6 +33,10 @@ import { icon } from '../ui/icons.js';
 import { normalizeGames, buildRecords, computeStandings, isDecided, winPct } from '../domain/standings.js';
 import { QUALIFIERS, era } from '../domain/stats.js';
 import { seasonLabel, seasonSortKey } from '../domain/season-ids.js';
+import { loadTeamImpact, hasImpactData, linePct, lineDiffPerGame, IMPACT_FROM } from '../data/team-impact.js';
+import { loadBattingOrders, spotSplits, suggestOrder } from '../data/team-lineups.js';
+import { statIdOf, toStatId, isAuthUid } from '../domain/player-id.js';
+import { battingLine } from '../domain/stats.js';
 
 const $ = (id) => document.getElementById(id);
 const cap = (s) => (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).toLowerCase() : '');
@@ -44,6 +52,8 @@ const TABS = [
   { id: 'seasons', label: 'Seasons', icon: 'calendar-days' },
   { id: 'stats', label: 'Stats', icon: 'table' },
   { id: 'leaders', label: 'Leaders', icon: 'trophy' },
+  { id: 'impact', label: 'Impact', icon: 'scale' },
+  { id: 'lineups', label: 'Lineups', icon: 'list' },
   { id: 'photos', label: 'Photos', icon: 'images' }
 ];
 
@@ -51,6 +61,7 @@ const S = {
   team: '', key: '', config: null, ctx: null,
   seasons: [],          // season rows, newest first
   bat: [], pit: [],     // stat rows for this team, every season
+  players: [],          // aggregatedPlayerStats docs (the whole league)
   games: new Map(),     // seasonId -> normalized games
   titles: {},           // seasonId -> { champion, runnerUp }
   current: '',          // season being played, if this team is in it
@@ -88,6 +99,7 @@ async function load() {
     loadTitles().catch((err) => { console.warn('[team] titles unavailable', err); return {}; })
   ]);
   S.titles = titles;
+  S.players = players || [];
   const results = await Promise.all(seasons.map((s) => getSeasonGames(s.id)
     .then((docs) => [s.id, normalizeGames(docs)])
     .catch((err) => { console.warn(`[team] games for ${s.id} unavailable`, err); return [s.id, []]; })));
@@ -356,6 +368,235 @@ function setView(v, push = true) {
 }
 
 // ---------------------------------------------------------------------------
+// Impact: the team's record with and without each player (one season)
+// ---------------------------------------------------------------------------
+
+const IMPACT_FEW = 3;   // fewer games than this on either side: shown, but flagged
+
+const pctText = (v) => (v === null ? '-' : fmtAvg(v));
+const perGame = (v) => (v === null ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`);
+const lineRecord = (l) => (l.g ? `${l.w}-${l.l}${l.t ? `-${l.t}` : ''}` : '-');
+
+async function renderImpact() {
+  const host = $('tpImpact');
+  const sids = S.seasons.map((r) => r.sid).filter(hasImpactData);
+  if (!sids.length) {
+    host.innerHTML = `<section class="aces-card tp-card"><div class="aces-empty">${icon('scale')}<p class="aces-empty-title">No game-level stats yet</p>
+      <p>The with-and-without view needs per-game stats, which start in ${esc(seasonLabel(IMPACT_FROM))}.</p></div></section>`;
+    return;
+  }
+  const asked = new URLSearchParams(location.search).get('impact');
+  let sid = sids.includes(asked) ? asked : sids[0];
+
+  const draw = async () => {
+    const select = `<span class="aces-select-wrap is-inline"><select class="aces-select is-sm" id="tpImpactSeason" aria-label="Season">
+      ${sids.map((x) => `<option value="${esc(x)}"${x === sid ? ' selected' : ''}>${esc(seasonLabel(x))}</option>`).join('')}</select></span>`;
+    const head = `<div class="aces-card-head"><h2 class="aces-card-title">${icon('scale')}With and without</h2>${select}</div>`;
+    host.innerHTML = `<section class="aces-card tp-card">${head}<span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span></section>`;
+    wireSelect();
+    let impact;
+    try {
+      impact = await loadTeamImpact(S.players, sid, S.team, S.games.get(sid) || []);
+    } catch (err) {
+      console.warn('[team] impact unavailable', err);
+      host.innerHTML = `<section class="aces-card tp-card">${head}<p class="tp-note">The game stats could not load. Try again in a moment.</p></section>`;
+      wireSelect();
+      return;
+    }
+    const rows = impact.rows.map((r) => {
+      const a = linePct(r.with), b = linePct(r.without);
+      return { ...r, swing: a !== null && b !== null ? a - b : null };
+    }).sort((x, y) => (y.swing ?? -9) - (x.swing ?? -9) || y.with.g - x.with.g || x.name.localeCompare(y.name));
+    const n = impact.games.length;
+    const body = rows.length ? `<div class="aces-table-wrap"><table class="aces-table is-compact tp-impact">
+        <thead>
+          <tr><th rowspan="2">Player</th><th colspan="3" class="tp-impact-grp">With him</th><th colspan="3" class="tp-impact-grp">Without him</th>
+            <th rowspan="2" class="is-num" title="Win % with him minus win % without him">Win % swing</th></tr>
+          <tr><th class="is-num">G</th><th class="is-num">W-L</th><th class="is-num" title="Run differential per game">RD/G</th>
+            <th class="is-num">G</th><th class="is-num">W-L</th><th class="is-num" title="Run differential per game">RD/G</th></tr>
+        </thead>
+        <tbody>${rows.map((r) => {
+          const few = r.with.g < IMPACT_FEW || r.without.g < IMPACT_FEW;
+          const swing = r.swing === null ? '-' : `${r.swing > 0 ? '+' : ''}${Math.round(r.swing * 1000)}`;
+          return `<tr${few ? ' class="is-few"' : ''}>
+            <td><a href="${esc(playerUrl({ id: r.id, name: r.name }))}">${esc(r.name)}</a></td>
+            <td class="is-num">${r.with.g}</td><td class="is-num">${lineRecord(r.with)}</td><td class="is-num">${perGame(lineDiffPerGame(r.with))}</td>
+            <td class="is-num">${r.without.g || '-'}</td><td class="is-num">${lineRecord(r.without)}</td><td class="is-num">${perGame(lineDiffPerGame(r.without))}</td>
+            <td class="is-num ${r.swing > 0 ? 'is-up' : r.swing < 0 ? 'is-down' : ''}"><strong>${swing}</strong></td></tr>`;
+        }).join('')}</tbody></table></div>
+      <p class="tp-note">From ${n} game${n === 1 ? '' : 's'} with stats entered${impact.skipped ? ` (${impact.skipped} without stats left out)` : ''}, playoffs included, forfeits left out.
+        Win % swing is in points (+120 is .120 better with him). Faded rows have fewer than ${IMPACT_FEW} games on one side, so read them loosely.
+        This shows who was there, not cause and effect: opponents and who else showed up matter too.</p>`
+      : `<div class="aces-empty">${icon('scale')}<p class="aces-empty-title">No per-game stats for this season</p><p>Once stats are entered game by game, each player's with-and-without record shows here.</p></div>`;
+    host.innerHTML = `<section class="aces-card tp-card">${head}${body}</section>`;
+    wireSelect();
+  };
+
+  const wireSelect = () => {
+    $('tpImpactSeason')?.addEventListener('change', (e) => {
+      sid = e.target.value;
+      const q = new URLSearchParams(location.search);
+      q.set('impact', sid);
+      history.replaceState(history.state, '', `${location.pathname}?${q}`);
+      draw();
+    });
+  };
+  draw();
+}
+
+// ---------------------------------------------------------------------------
+// Lineups: production by batting-order spot, and a suggested order
+// ---------------------------------------------------------------------------
+
+const SUGGEST_MIN_PA = 10;   // fewer PA this season: his career line is used instead
+
+/** Lineup player ID (Auth UID or roster ID) -> stats ID. */
+function lineupKeyMap() {
+  const m = new Map();
+  for (const p of S.players) {
+    const key = statIdOf(p);
+    if (!key) continue;
+    if (p.id) m.set(p.id, key);
+    m.set(key, key);
+  }
+  return (pid) => m.get(pid) || (isAuthUid(pid) ? '' : toStatId(pid));
+}
+
+async function renderLineups() {
+  const host = $('tpLineups');
+  const sids = [...new Set(S.bat.filter((r) => !r.sub).map((r) => r.seasonId))].sort((a, b) => seasonSortKey(b) - seasonSortKey(a));
+  if (!sids.length) {
+    host.innerHTML = `<section class="aces-card tp-card"><div class="aces-empty">${icon('list')}<p class="aces-empty-title">No batting stats yet</p></div></section>`;
+    return;
+  }
+  const asked = new URLSearchParams(location.search).get('lineups');
+  let sid = sids.includes(asked) ? asked : sids[0];
+  let playing = null;   // Set of stat IDs ticked as playing (null: everyone)
+  let basis = 'season';
+
+  const seasonSelect = () => `<span class="aces-select-wrap is-inline"><select class="aces-select is-sm" data-lu-season aria-label="Season">
+    ${sids.map((x) => `<option value="${esc(x)}"${x === sid ? ' selected' : ''}>${esc(seasonLabel(x))}</option>`).join('')}</select></span>`;
+
+  // ---- Suggested order ----
+  const careerCache = new Map();
+  const careerLine = (id) => {
+    if (!careerCache.has(id)) {
+      const doc = S.players.find((p) => p.id === id);
+      const rows = doc ? buildBattingRows([doc], { league: false }) : [];
+      const t = rows.reduce((a, r) => { for (const k of ['atBats', 'hits', 'walks', 'doubles', 'triples', 'homeRuns']) a[k] += r[k]; a.typed = a.typed && r.hasHitTypes; return a; },
+        { atBats: 0, hits: 0, walks: 0, doubles: 0, triples: 0, homeRuns: 0, typed: rows.length > 0 });
+      careerCache.set(id, { ...battingLine(t), pa: t.atBats + t.walks, hasHitTypes: t.typed });
+    }
+    return careerCache.get(id);
+  };
+  const candidates = () => {
+    const seen = new Map();
+    S.bat.filter((r) => !r.sub && r.seasonId === sid).forEach((r) => {
+      const k = r.id || r.name;
+      const prev = seen.get(k);
+      if (!prev || r.atBats + r.walks > prev.atBats + prev.walks) seen.set(k, r);
+    });
+    return [...seen.values()].map((r) => {
+      const season = { ...battingLine(r), pa: r.atBats + r.walks, hasHitTypes: r.hasHitTypes };
+      const useCareer = basis === 'career' || season.pa < SUGGEST_MIN_PA;
+      const l = useCareer ? careerLine(r.id) : season;
+      return { key: r.id || r.name, id: r.id, name: r.name, pa: l.pa, obp: l.obp, ba: l.avg,
+        slg: l.hasHitTypes ? l.slg : null, from: useCareer ? 'career' : 'season' };
+    }).filter((p) => p.pa > 0).sort((a, b) => a.name.localeCompare(b.name));
+  };
+
+  const drawBuilder = () => {
+    const list = candidates();
+    if (!playing) playing = new Set(list.map((p) => p.key));
+    const order = suggestOrder(list.filter((p) => playing.has(p.key)));
+    const anyCareer = order.some((p) => p.from === 'career' && basis === 'season');
+    $('tpLuBuilder').innerHTML = `<section class="aces-card tp-card">
+      <div class="aces-card-head"><h2 class="aces-card-title">${icon('sparkles')}Suggested batting order</h2>
+        <div class="aces-segmented" role="group" aria-label="Stats to use">
+          <button type="button" class="aces-segment" data-lu-basis="season" aria-pressed="${basis === 'season'}">${esc(seasonLabel(sid))}</button>
+          <button type="button" class="aces-segment" data-lu-basis="career" aria-pressed="${basis === 'career'}">Career</button></div></div>
+      <div class="tp-lu">
+        <fieldset class="tp-lu-who"><legend class="aces-label">Who's playing</legend>
+          ${list.map((p) => `<label class="tp-lu-check"><input type="checkbox" data-lu-who="${esc(p.key)}"${playing.has(p.key) ? ' checked' : ''}> ${esc(p.name)}</label>`).join('')}
+        </fieldset>
+        ${order.length ? `<ol class="tp-lu-order">${order.map((p) => `<li>
+          <span class="tp-lu-spot">${p.spot}</span>
+          <span class="tp-lu-name"><a href="${esc(playerUrl({ id: p.id, name: p.name }))}">${esc(p.name)}</a><small>${esc(p.why)}</small></span>
+          <span class="tp-lu-line">${fmtAvg(p.obp)} OBP<small>${p.slg !== null ? `${fmtAvg(p.slg)} SLG` : `${fmtAvg(p.ba)} BA`}${p.from === 'career' && basis === 'season' ? ' (career)' : ''}</small></span></li>`).join('')}</ol>`
+        : '<p class="tp-note">Tick who is playing to build an order.</p>'}
+      </div>
+      <p class="tp-note">Ranks hitters by on-base and slugging (batting average before 2026 Fall, when doubles and triples start), then puts the best three in spots 1, 2 and 4 and the next two in 3 and 5, the order baseball research finds scores the most runs. With everyone batting, the gain over a sensible order is a few runs a season.${anyCareer ? ` Players with under ${SUGGEST_MIN_PA} PA this season use their career line.` : ''}</p>
+    </section>`;
+  };
+
+  // ---- Batting-order splits ----
+  const drawSplits = async () => {
+    const box = $('tpLuSplits');
+    const head = `<div class="aces-card-head"><h2 class="aces-card-title">${icon('list')}By spot in the order</h2></div>`;
+    if (!hasImpactData(sid)) {
+      box.innerHTML = `<section class="aces-card tp-card">${head}<p class="tp-note">Batting-order splits need game-by-game stats, which start in ${esc(seasonLabel(IMPACT_FROM))}.</p></section>`;
+      return;
+    }
+    if (!S.ctx?.user) {
+      box.innerHTML = `<section class="aces-card tp-card">${head}<p class="tp-note">Sign in to see what each spot in the order produced: saved lineups are for members only.</p></section>`;
+      return;
+    }
+    box.innerHTML = `<section class="aces-card tp-card">${head}<span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span></section>`;
+    const want = sid;
+    let res;
+    try {
+      const impact = await loadTeamImpact(S.players, sid, S.team, S.games.get(sid) || []);
+      const orders = await loadBattingOrders(impact.games, S.team);
+      res = { ...spotSplits(impact.games, orders, lineupKeyMap()), total: impact.games.length };
+    } catch (err) {
+      console.warn('[team] lineup splits unavailable', err);
+      if (want === sid) box.innerHTML = `<section class="aces-card tp-card">${head}<p class="tp-note">The lineups could not load. Try again in a moment.</p></section>`;
+      return;
+    }
+    if (want !== sid) return;
+    if (!res.used) {
+      box.innerHTML = `<section class="aces-card tp-card">${head}<p class="tp-note">No saved batting orders for ${esc(seasonLabel(sid))} games with stats. Orders saved in Roster management show up here.</p></section>`;
+      return;
+    }
+    const names = new Map(S.players.map((p) => [statIdOf(p), p.name || p.displayName || '']));
+    const regulars = (who) => [...who].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([k, n]) => `${esc(names.get(k) || k)} (${n})`).join(', ');
+    const typed = sid && S.bat.some((r) => r.seasonId === sid && r.hasHitTypes);
+    box.innerHTML = `<section class="aces-card tp-card">${head}
+      <div class="aces-table-wrap"><table class="aces-table is-compact tp-lu-spots">
+        <thead><tr><th class="is-num">Spot</th><th class="is-num">G</th><th class="is-num">PA</th><th class="is-num">BA</th><th class="is-num">OBP</th>${typed ? '<th class="is-num">SLG</th>' : ''}
+          <th class="is-num" title="Runs per plate appearance">R/PA</th><th>Most often</th></tr></thead>
+        <tbody>${res.spots.map((x) => `<tr><td class="is-num"><strong>${x.spot}</strong></td><td class="is-num">${x.games}</td><td class="is-num">${x.pa}</td>
+          <td class="is-num">${x.atBats ? fmtAvg(x.avg) : '-'}</td><td class="is-num">${x.pa ? fmtAvg(x.obp) : '-'}</td>${typed ? `<td class="is-num">${x.atBats ? fmtAvg(x.slg) : '-'}</td>` : ''}
+          <td class="is-num">${x.pa ? fmtAvg(x.runsPerPA) : '-'}</td><td class="tp-lu-who-cell">${regulars(x.who)}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="tp-note">From ${res.used} of ${res.total} ${esc(seasonLabel(sid))} games with stats that also have a saved batting order (Roster management). Games played per spot in brackets.</p>
+    </section>`;
+  };
+
+  host.innerHTML = `<div class="tp-lu-head">${seasonSelect()}</div><div id="tpLuBuilder"></div><div id="tpLuSplits"></div>`;
+  host.addEventListener('change', (e) => {
+    if (e.target.matches('[data-lu-season]')) {
+      sid = e.target.value;
+      playing = null;
+      const q = new URLSearchParams(location.search);
+      q.set('lineups', sid);
+      history.replaceState(history.state, '', `${location.pathname}?${q}`);
+      drawBuilder();
+      drawSplits();
+      return;
+    }
+    const who = e.target.closest('[data-lu-who]');
+    if (who) { if (who.checked) playing.add(who.dataset.luWho); else playing.delete(who.dataset.luWho); drawBuilder(); }
+  });
+  host.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-lu-basis]');
+    if (b && b.dataset.luBasis !== basis) { basis = b.dataset.luBasis; drawBuilder(); }
+  });
+  drawBuilder();
+  drawSplits();
+}
+
+// ---------------------------------------------------------------------------
 // Leaders: regular (non-sub) rows added up per player
 // ---------------------------------------------------------------------------
 
@@ -474,14 +715,16 @@ function closeViewer() {
 // Tabs and events
 // ---------------------------------------------------------------------------
 
-const SECTION = { seasons: 'tpSeasons', stats: 'tpStatsPanel', leaders: 'tpLeaders', photos: 'tpPhotos' };
-const RENDER = { seasons: renderSeasons, stats: renderStats, leaders: renderLeaders, photos: renderPhotos };
+const SECTION = { seasons: 'tpSeasons', stats: 'tpStatsPanel', leaders: 'tpLeaders', impact: 'tpImpact', lineups: 'tpLineups', photos: 'tpPhotos' };
+const RENDER = { seasons: renderSeasons, stats: renderStats, leaders: renderLeaders, impact: renderImpact, lineups: renderLineups, photos: renderPhotos };
 const rendered = new Set();
 
 function tabQuery(id) {
   const q = new URLSearchParams(location.search);
   q.set('team', S.team);
   if (id === 'seasons') q.delete('tab'); else q.set('tab', id);
+  if (id !== 'impact') q.delete('impact');
+  if (id !== 'lineups') q.delete('lineups');
   return q.toString();
 }
 

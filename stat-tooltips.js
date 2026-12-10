@@ -33,6 +33,21 @@
       name: 'AcesBPI',
       description: 'Aces Baseball Performance Index — a custom rating centered at 50 (league average). Above 50 is above average, below 50 is below average.',
       note: 'Weighted: 50% BA · 30% Runs/PA · 10% OBP · 10% Games played'
+    },
+    baplus: {
+      name: 'BA+',
+      description: 'Batting average against the league that season. 100 is league average; 120 is 20% better.',
+      note: 'Careers compare each season with its own league, weighted by at-bats'
+    },
+    rpaplus: {
+      name: 'R/PA+',
+      description: 'Runs per plate appearance against the league that season. 100 is league average.',
+      note: 'Careers compare each season with its own league, weighted by plate appearances'
+    },
+    opsplus: {
+      name: 'OPS+',
+      description: 'OBP and slugging against the league that season. 100 is league average.',
+      note: 'Formula: 100 × (OBP ÷ league OBP + SLG ÷ league SLG − 1). 2026 Fall on'
     }
   };
 
@@ -44,14 +59,17 @@
     { key: 'ba',      tests: [/^BA$/i, /^AVG$/i, /batting average/i, /batting avg/i] },
     { key: 'obp',     tests: [/^OBP$/i, /on-base percentage/i, /on-base %/i] },
     { key: 'era',     tests: [/^ERA$/i, /best era/i] },
-    { key: 'acesbpi', tests: [/acesbpi/i] }
+    { key: 'acesbpi', tests: [/acesbpi/i] },
+    { key: 'baplus',  tests: [/^BA\+$/i] },
+    { key: 'rpaplus', tests: [/^R\/PA\+$/i] },
+    { key: 'opsplus', tests: [/^OPS\+$/i] }
   ];
 
   function cleanText(el) {
     // Strip emojis, non-ASCII decorations, extra whitespace
     return (el.textContent || '')
       .replace(/[\u{1F000}-\u{1FFFF}]/gu, '')
-      .replace(/[^\w\s\-()./%]/g, '')
+      .replace(/[^\w\s\-()./%+]/g, '')
       .trim();
   }
 

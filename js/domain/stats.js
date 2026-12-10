@@ -14,7 +14,7 @@
 //   OPS  = OBP + SLG
 //   R/PA = R / PA
 //   ERA  = runs allowed x 7 / IP             (7-inning games; all runs count)
-//   acesBPI and bWAR: see their sections below.
+//   acesBPI, bWAR and the + stats (BA+, R/PA+, OPS+): see their sections below.
 //
 // Rate stats come back unrounded. Round only for display.
 
@@ -353,6 +353,76 @@ export function bwarForSeason(records, { runsPerGame = null, weights = BWAR_WEIG
     return Math.max(0, raw);
   });
   return { values, methods: rows.map((r) => r.method), wobas: rows.map((r) => r.woba), leagueWOBA, replacementWOBA, runsPerWin, rates };
+}
+
+// ---------------------------------------------------------------------------
+// League-adjusted (+) stats: 100 = league average that season
+// ---------------------------------------------------------------------------
+// A player's rate against the league's that season, x 100, so 120 is 20%
+// better than average however much offense that season had. A career weighs
+// each season by its playing time: career BA+ is his hits over the hits a
+// league-average hitter would have had in the same at-bats, season by season.
+//   BA+    = 100 x H / xH,   xH  = sum(AB x lgBA)            every season
+//   R/PA+  = 100 x R / xR,   xR  = sum(PA x lgR/PA)          every season
+//   OPS+   = 100 x (OB / xOB + TB / xTB - 1)                 full hit types only
+//            OB = H + BB, xOB = sum(PA x lgOBP), xTB = sum(AB x lgSLG)
+// League rates count every batter that season, subs included. lgSLG only
+// counts rows with full hit types (season-ids.js hasCompleteHitTypes).
+
+/**
+ * League rates per base season.
+ * records: [{ seasonId, atBats, hits, runs, walks, doubles, triples, homeRuns, hasHitTypes }]
+ * Returns Map(seasonId -> { ba, rpa, obp, slg | null }).
+ */
+export function leagueBaselines(records = []) {
+  const tot = new Map();
+  for (const r of records) {
+    if (!r?.seasonId) continue;
+    const c = battingCounts(r);
+    const t = tot.get(r.seasonId) || { ab: 0, h: 0, r: 0, bb: 0, tAB: 0, tb: 0 };
+    t.ab += c.atBats; t.h += c.hits; t.r += c.runs; t.bb += c.walks;
+    if (r.hasHitTypes) { t.tAB += c.atBats; t.tb += totalBases(c); }
+    tot.set(r.seasonId, t);
+  }
+  const out = new Map();
+  for (const [sid, t] of tot) {
+    out.set(sid, {
+      ba: ratio(t.h, t.ab),
+      rpa: ratio(t.r, t.ab + t.bb),
+      obp: ratio(t.h + t.bb, t.ab + t.bb),
+      slg: t.tAB > 0 ? ratio(t.tb, t.tAB) : null
+    });
+  }
+  return out;
+}
+
+/** What a league-average hitter would have done in this record's playing time. */
+export function expectedLine(record, base) {
+  if (!base) return { xH: 0, xR: 0, xOB: 0, xTB: 0 };
+  const c = battingCounts(record);
+  const pa = c.atBats + c.walks;
+  return {
+    xH: c.atBats * base.ba,
+    xR: pa * base.rpa,
+    xOB: pa * base.obp,
+    xTB: record?.hasHitTypes && base.slg !== null ? c.atBats * base.slg : 0
+  };
+}
+
+/**
+ * BA+, R/PA+ and OPS+ from a record carrying xH, xR, xOB, xTB (expectedLine,
+ * summed over seasons for a career). null where there is nothing to compare.
+ */
+export function plusStats(record = {}) {
+  const c = battingCounts(record);
+  const xH = num(record.xH), xR = num(record.xR), xOB = num(record.xOB), xTB = num(record.xTB);
+  return {
+    baPlus: xH > 0 ? (100 * c.hits) / xH : null,
+    rpaPlus: xR > 0 ? (100 * c.runs) / xR : null,
+    opsPlus: record.hasHitTypes && xOB > 0 && xTB > 0
+      ? 100 * ((c.hits + c.walks) / xOB + totalBases(c) / xTB - 1)
+      : null
+  };
 }
 
 // ---------------------------------------------------------------------------

@@ -5,24 +5,49 @@
 //   import { buildBattingRows, battingTableConfig } from './js/ui/batting-stats.js';
 //   const rows = buildBattingRows(players);                    // every team
 //   const rows = buildBattingRows(players, { team: 'Green' }); // one team
+//   const rows = buildBattingRows([player], { league: players }); // + stats need the league
+//   const rows = buildBattingRows([player], { league: false });   // no + stats yet (applyLeagueAdjusted later)
 //   await applyTeamGames(rows, { fallbackToPlayerGames: true }); // for Qualified
 //   mountStatTable(el, battingTableConfig(), { ... });
 //   mountStatTable(el, battingTableConfig({ id: 'bat', omit: ['team'] }), { ... });
 
 import { seasonsObjectToArray } from '../data/player-stats.js';
 import { capitalize, formatPlayerName, fmtAvg, fmtRate } from './format.js';
-import { battingLine, QUALIFIERS, isQualifiedBatter, qualifierLabel } from '../domain/stats.js';
+import { battingLine, QUALIFIERS, isQualifiedBatter, qualifierLabel, leagueBaselines, expectedLine, plusStats } from '../domain/stats.js';
 import { parseStatSeasonId, seasonLabel, seasonSortKey, hasCompleteHitTypes } from '../domain/season-ids.js';
 import { sumFields } from './table-model.js';
 import { playerColumn, teamColumn, seasonColumn, combinedTeam, combinedSeason } from './stat-columns.js';
 
 export const BATTING_COUNT_FIELDS = ['games', 'atBats', 'hits', 'runs', 'walks', 'doubles', 'triples', 'homeRuns', 'rbi'];
+// League-average expectations (js/domain/stats.js expectedLine), summed like counts.
+export const ADJUSTED_FIELDS = ['xH', 'xR', 'xOB', 'xTB'];
 
 const numOrNull = (v) => (v === null || v === undefined || v === '' || v === 'N/A' || !Number.isFinite(Number(v)) ? null : Number(v));
 
-/** One row per player-season, newest season first, then team, then name. */
-export function buildBattingRows(players, { team = null } = {}) {
+/**
+ * One row per player-season, newest season first, then team, then name.
+ * Rows carry xH/xR/xOB/xTB for the + stats, from the league rates of the
+ * players given (every team, before the team filter), or of `league` when
+ * the list is not the whole league (a player page). league: false skips
+ * them (call applyLeagueAdjusted once the league is loaded).
+ */
+export function buildBattingRows(players, { team = null, league = null } = {}) {
   const only = team ? String(team).toLowerCase() : null;
+  const rows = playerSeasonRows(players);
+  if (league !== false) applyLeagueAdjusted(rows, league ? playerSeasonRows(league) : rows);
+  const out = only ? rows.filter(r => r.teamKey === only) : rows;
+  out.sort((a, b) => b.seasonKey - a.seasonKey || a.team.localeCompare(b.team) || a.name.localeCompare(b.name));
+  return out;
+}
+
+/** Sets xH, xR, xOB and xTB on each row from the league rates of leagueRows. */
+export function applyLeagueAdjusted(rows, leagueRows = rows) {
+  const base = leagueBaselines(leagueRows);
+  for (const r of rows) Object.assign(r, expectedLine(r, base.get(r.seasonId)));
+  return rows;
+}
+
+function playerSeasonRows(players) {
   const rows = [];
   for (const player of players || []) {
     if (!player.seasons || typeof player.seasons !== 'object') continue;
@@ -30,7 +55,6 @@ export function buildBattingRows(players, { team = null } = {}) {
       const sid = parseStatSeasonId(s.seasonId);
       if (!sid.id) continue;
       const teamName = capitalize(String(s.team || player.currentTeam || '').toLowerCase());
-      if (only && teamName.toLowerCase() !== only) continue;
       const sub = sid.isSub || /^yes$/i.test(String(s.sub || ''));
       const row = {
         id: player.userId || player.id || '',
@@ -52,7 +76,6 @@ export function buildBattingRows(players, { team = null } = {}) {
       rows.push(row);
     }
   }
-  rows.sort((a, b) => b.seasonKey - a.seasonKey || a.team.localeCompare(b.team) || a.name.localeCompare(b.name));
   return rows;
 }
 
@@ -60,6 +83,8 @@ const line = (r) => battingLine(r);
 const avg = (v) => (v === null || v === undefined ? '-' : fmtAvg(v));
 const allHitTypes = (rows) => rows.length > 0 && rows.every(r => r.hasHitTypes);
 const anyHitTypes = (rows) => rows.some(r => r.hasHitTypes);
+const hasAdjusted = (rows) => rows.some(r => r.xH > 0);
+const plus = (v) => (v === null || v === undefined ? '-' : String(Math.round(v)));
 // Team-seasons without complete hit types (season-ids.js) show a dash, not a misleading 0 or SLG.
 const ht = (fn) => (r) => (r.hasHitTypes ? fn(r) : null);
 
@@ -82,7 +107,7 @@ export function battingTableConfig({ id = '', omit = [], lead = [], sort = null,
     { key: 'standard', label: 'Standard', sort: '-H', card: ['G', 'H', 'BA', 'OBP'],
       columns: ['name', 'team', 'season', 'G', 'AB', 'H', 'R', 'BB', 'BA', 'OBP', 'BPI', 'bWAR', 'sub'] },
     { key: 'advanced', label: 'Advanced', sort: '-OBP', card: ['BA', 'OBP', 'RPA', 'BPI'],
-      columns: ['name', 'team', 'season', 'PA', 'BA', 'OBP', 'SLG', 'OPS', 'RPA', 'BPI', 'bWAR'] },
+      columns: ['name', 'team', 'season', 'PA', 'BA', 'OBP', 'SLG', 'OPS', 'RPA', 'BAp', 'RPAp', 'OPSp', 'BPI', 'bWAR'] },
     { key: 'counting', label: 'Counting', sort: '-H', card: ['G', 'H', 'R', 'BB'],
       columns: ['name', 'team', 'season', 'G', 'PA', 'AB', 'H', '2B', '3B', 'HR', 'R', 'RBI', 'BB'] }
   ].map(p => ({ ...p, sort: sort || p.sort, columns: arrange(p.columns) }));
@@ -109,6 +134,12 @@ export function battingTableConfig({ id = '', omit = [], lead = [], sort = null,
       { key: 'SLG', label: 'SLG', title: 'Slugging (2026 Fall on)', type: 'rate', value: ht(r => (r.atBats ? line(r).slg : null)), format: avg, when: showHit },
       { key: 'OPS', label: 'OPS', title: 'OBP + SLG (2026 Fall on)', type: 'rate', value: ht(r => (r.atBats ? line(r).ops : null)), format: avg, when: showHit },
       { key: 'RPA', label: 'R/PA', title: 'Runs per plate appearance', type: 'rate', value: r => (r.atBats + r.walks ? line(r).runsPerPA : null), format: avg },
+      { key: 'BAp', label: 'BA+', title: 'Batting average against the league that season (100 = league average)', type: 'rate',
+        value: r => plusStats(r).baPlus, format: plus, when: hasAdjusted },
+      { key: 'RPAp', label: 'R/PA+', title: 'Runs per PA against the league that season (100 = league average)', type: 'rate',
+        value: r => plusStats(r).rpaPlus, format: plus, when: hasAdjusted },
+      { key: 'OPSp', label: 'OPS+', title: 'OPS against the league that season (100 = league average; 2026 Fall on)', type: 'rate',
+        value: ht(r => plusStats(r).opsPlus), format: plus, when: (rows) => showHit(rows) && hasAdjusted(rows) },
       { key: 'BPI', label: 'AcesBPI', type: 'rate', qualifiedOnly: false, value: r => r.acesBPI, format: v => fmtRate(v) },
       { key: 'bWAR', label: 'bWAR', type: 'rate', qualifiedOnly: false, value: r => r.bwar, format: v => fmtRate(v) },
       { key: 'sub', label: 'Sub', type: 'text', shade: false, value: r => (r.sub ? 'Yes' : ''), format: v => v || '' }
@@ -126,6 +157,7 @@ export function battingTableConfig({ id = '', omit = [], lead = [], sort = null,
         return {
           ...group[0],
           ...sumFields(group, BATTING_COUNT_FIELDS),
+          ...sumFields(group, ADJUSTED_FIELDS),
           ...combinedTeam(group),        // from regular (non-sub) rows
           ...combinedSeason(group),
           sub: group.every(r => r.sub),

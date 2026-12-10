@@ -6,11 +6,13 @@
 
 import { db, collection, getDocs, query, where } from '../core/firebase.js';
 import { mountStatTable } from '../ui/table.js';
-import { battingTableConfig } from '../ui/batting-stats.js';
+import { battingTableConfig, buildBattingRows, applyLeagueAdjusted } from '../ui/batting-stats.js';
 import { applyTeamGames } from '../data/team-games.js';
 import { seasonsObjectToArray } from '../data/player-stats.js';
 import { radialChart } from '../ui/radial-chart.js';
-import { QUALIFIERS, battingAverage, onBasePct } from '../domain/stats.js';
+import { QUALIFIERS, battingAverage, onBasePct, battingLine, plusStats } from '../domain/stats.js';
+import { similarPlayers, CAREER_FEATURES, SEASON_FEATURES } from '../domain/similarity.js';
+import { lineChart, wireLineChart } from '../ui/line-chart.js';
 import { parseStatSeasonId, sortSeasonIds } from '../domain/season-ids.js';
 import {
   esc, icon, fmtAvg, fmtRate, card, empty, emptyCard, seasonLabel, seasonSortKey,
@@ -37,6 +39,8 @@ export async function render(el, ctx) {
         <button type="button" class="aces-segment" data-subs="only" aria-pressed="false">Subs only</button></div>` : ''
     })}
     ${card('Career', '<div id="plCareerTable"></div>', { iconName: 'chart-bar' })}
+    <div id="plForm"></div>
+    <div id="plSimilar"></div>
     <div class="pl-two">
       <div id="plRadial">${card('Profile', '<span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span>', { iconName: 'target' })}</div>
       <div class="aces-stack">
@@ -73,17 +77,191 @@ export async function render(el, ctx) {
   const stored = ctx.player?.career?.acesBPI;
   const avgBPI = typeof stored === 'number' && stored ? stored : (bpis.length ? bpis.reduce((a, b) => a + b, 0) / bpis.length : null);
   const label = (row, text, key) => ({ ...row, seasonLabel: text, seasonKey: key, seasonCount: 2, team: '', teamKey: '', acesBPI: avgBPI });
-  const careerRows = [];
-  if (regular.length && hasSubs) careerRows.push(label(merge(regular), 'Regular seasons', 2));
-  if (ctx.rows.length) careerRows.push(label(merge(ctx.rows), 'Career total', 1));
-  mountStatTable(el.querySelector('#plCareerTable'), summaryConfig(config), {
-    useUrl: false, rows: careerRows, emptyMessage: 'No batting stats yet.',
+  const careerRows = () => {
+    const out = [];
+    if (regular.length && hasSubs) out.push(label(merge(regular), 'Regular seasons', 2));
+    if (ctx.rows.length) out.push(label(merge(ctx.rows), 'Career total', 1));
+    return out;
+  };
+  const career = mountStatTable(el.querySelector('#plCareerTable'), summaryConfig(config), {
+    useUrl: false, rows: careerRows(), emptyMessage: 'No batting stats yet.',
     exportName: `aces-${slug(name)}-career`, exportTitle: `${name} career`
   });
 
+  // BA+, R/PA+ and OPS+ need each season's league rates (the shared league
+  // read); the similar-players card needs the league too.
+  const simHost = el.querySelector('#plSimilar');
+  simHost.innerHTML = ctx.rows.length ? card('Similar players', '<span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span>', { iconName: 'users' }) : '';
+  ctx.allPlayers().then((all) => {
+    const league = buildBattingRows(all.filter(p => !p.migrated));
+    applyLeagueAdjusted(ctx.rows, league);
+    seasons.refresh();
+    career.setRows(careerRows());
+    if (ctx.rows.length) renderSimilar(simHost, ctx, league, merge);
+  }).catch((err) => {
+    console.warn('[player] league rates unavailable', err);
+    simHost.innerHTML = '';
+  });
+
+  renderForm(el.querySelector('#plForm'), ctx);
   renderBests(el.querySelector('#plBests'), ctx);
   renderHighs(el.querySelector('#plHighs'), ctx);
   renderRadial(el.querySelector('#plRadial'), ctx);
+}
+
+// ---------------------------------------------------------------------------
+// Recent form: rolling averages game by game (game-level stats, 2025 on)
+// ---------------------------------------------------------------------------
+
+const FORM_WINDOW = 5;     // games in each rolling average
+const FORM_RECENT = 25;    // games in the "Last 25 games" view
+const FORM_MIN = 3;        // games a season needs to be listed
+const HOT_COLD = 0.05;     // last-5 OBP this far above / below the span's OBP: hot / cold
+
+async function renderForm(host, ctx) {
+  let games = [];
+  try { games = (await ctx.battingGames()).filter(g => seasonSortKey(g.seasonId) >= seasonSortKey('2025-summer')); } catch (err) {
+    console.warn('[player] game stats unavailable', err);
+  }
+  if (games.length < FORM_MIN) { host.innerHTML = ''; return; }
+  const n = (g, k) => Number(g[k]) || 0;
+  const bySeason = new Map();
+  games.forEach(g => { const sid = parseStatSeasonId(g.seasonId).id; if (sid) (bySeason.get(sid) || bySeason.set(sid, []).get(sid)).push(g); });
+  const seasons = sortSeasonIds([...bySeason.keys()]).filter(sid => bySeason.get(sid).length >= FORM_MIN);
+  let scope = 'recent';
+
+  const draw = () => {
+    // Oldest first.
+    const list = (scope === 'recent' ? games.slice(0, FORM_RECENT) : bySeason.get(scope)).slice().reverse();
+    const labels = list.map(g => { const d = gameDate(g); return d ? `${d.getMonth() + 1}/${d.getDate()}` : ''; });
+    const roll = (fn) => list.map((_, i) => {
+      if (i < FORM_WINDOW - 1) return null;
+      const win = list.slice(i - FORM_WINDOW + 1, i + 1);
+      return fn(win);
+    });
+    const sum = (win, k) => win.reduce((t, g) => t + n(g, k), 0);
+    const avgOf = (win) => { const ab = sum(win, 'atBats'); return ab ? sum(win, 'hits') / ab : null; };
+    const obpOf = (win) => { const pa = sum(win, 'atBats') + sum(win, 'walks'); return pa ? (sum(win, 'hits') + sum(win, 'walks')) / pa : null; };
+    const toDate = list.map((_, i) => avgOf(list.slice(0, i + 1)));
+    const series = [
+      { key: 'form-avg', label: `AVG, last ${FORM_WINDOW} games`, values: roll(avgOf) },
+      { key: 'form-obp', label: `OBP, last ${FORM_WINDOW} games`, values: roll(obpOf) },
+      { key: 'form-todate', label: scope === 'recent' ? 'AVG over the span' : 'Season AVG to date', values: toDate }
+    ];
+    const last = list.slice(-FORM_WINDOW);
+    const spanObp = obpOf(list), lastObp = obpOf(last);
+    const state = spanObp !== null && lastObp !== null && list.length >= FORM_WINDOW * 2
+      ? (lastObp - spanObp >= HOT_COLD ? ['is-hot', 'flame', 'Heating up'] : spanObp - lastObp >= HOT_COLD ? ['is-cold', 'snowflake', 'Cooling off'] : null)
+      : null;
+    const lastLine = `${sum(last, 'hits')}-for-${sum(last, 'atBats')}, ${sum(last, 'walks')} BB, ${sum(last, 'runs')} R`;
+    const controls = `<span class="aces-select-wrap is-inline"><select class="aces-select is-sm" data-form aria-label="Games shown">
+        <option value="recent"${scope === 'recent' ? ' selected' : ''}>Last ${Math.min(FORM_RECENT, games.length)} games</option>
+        ${seasons.map(sid => `<option value="${esc(sid)}"${scope === sid ? ' selected' : ''}>${esc(seasonLabel(sid))}</option>`).join('')}
+      </select></span>`;
+    const body = list.length >= FORM_WINDOW
+      ? `<p class="pl-note pl-form-sum">${state ? `<span class="pl-form-state ${state[0]}">${icon(state[1])}${state[2]}</span>` : ''}
+          Last ${last.length} games: <strong>${esc(lastLine)}</strong>${lastObp !== null ? ` (${fmtAvg(lastObp)} OBP${spanObp !== null ? ` vs ${fmtAvg(spanObp)} over the span` : ''})` : ''}.</p>
+        <div class="pl-form-chart">${lineChart({ labels, series, format: (v) => fmtAvg(v), ariaLabel: `${ctx.name} rolling batting average and on-base percentage` })}</div>
+        <p class="pl-note">Each point averages the ${FORM_WINDOW} games ending there. Tap a line's name to pick it out. From game-by-game stats (2025 on).</p>`
+      : empty('Not enough games', `Rolling averages need ${FORM_WINDOW}+ games.`, 'chart-line');
+    host.innerHTML = card('Recent form', body, { iconName: 'chart-line', extra: controls });
+    host.querySelector('[data-form]').addEventListener('change', (e) => { scope = e.target.value; draw(); });
+  };
+  wireLineChart(host);
+  draw();
+}
+
+// ---------------------------------------------------------------------------
+// Similar players (js/domain/similarity.js)
+// ---------------------------------------------------------------------------
+
+const SIM_CAREER_MIN_PA = 50;
+const SIM_SEASON_MIN_PA = 15;
+const SIM_SHOWN = 8;
+
+const paOf = (r) => r.atBats + r.walks;
+const plusText = (v) => (typeof v === 'number' ? String(Math.round(v)) : '-');
+const samePlayer = (ids, name) => (r) => (r.ids || []).some(id => ids.has(id)) || r.name === name;
+
+/** One merged row per player, with the first and last season. */
+function careerPool(league, merge) {
+  const groups = new Map();
+  for (const r of league) {
+    const k = r.id || r.name;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  const out = [];
+  for (const group of groups.values()) {
+    const keys = group.map(r => r.seasonKey);
+    const first = group.find(r => r.seasonKey === Math.min(...keys));
+    const last = group.find(r => r.seasonKey === Math.max(...keys));
+    const team = group.filter(r => !r.sub).sort((a, b) => b.seasonKey - a.seasonKey)[0]?.team || '';
+    out.push({ ...merge(group), span: first.seasonId === last.seasonId ? first.seasonLabel : `${first.seasonLabel} to ${last.seasonLabel}`, latestTeam: team });
+  }
+  return out;
+}
+
+function renderSimilar(host, ctx, league, merge) {
+  const regular = ctx.rows.filter(r => !r.sub);
+  const seasons = sortSeasonIds([...new Set(regular.map(r => r.seasonId))]);
+  const ids = new Set(ctx.rows.flatMap(r => r.ids || []));
+  const same = (r) => samePlayer(ids, ctx.name)(r);
+  const careers = careerPool(league, merge).filter(r => paOf(r) >= SIM_CAREER_MIN_PA);
+  const seasonPool = league.filter(r => !r.sub && paOf(r) >= SIM_SEASON_MIN_PA);
+  let scope = 'career';
+
+  const target = () => {
+    if (scope === 'career') return { ...merge(ctx.rows), span: 'Career', latestTeam: '' };
+    return regular.filter(r => r.seasonId === scope).sort((a, b) => paOf(b) - paOf(a))[0] || null;
+  };
+
+  const rowHtml = (r, score, me = false) => {
+    const line = battingLine(r);
+    const p = plusStats(r);
+    const team = scope === 'career' ? r.latestTeam : r.team;
+    const when = scope === 'career' ? r.span : r.seasonLabel;
+    const who = me ? `<strong>${esc(ctx.name)}</strong>`
+      : `<a href="player.html?${r.id ? `id=${encodeURIComponent(r.id)}` : `name=${encodeURIComponent(r.name)}`}${scope === 'career' ? '' : `&tab=batting`}">${esc(r.name)}</a>`;
+    return `<tr${me ? ' class="is-me"' : ''}>
+      <td>${team ? `<span class="aces-team-dot" data-team-color="${esc(String(team).toLowerCase())}"></span>` : ''}${who}<small class="pl-sim-when">${esc(when)}</small></td>
+      <td class="is-num">${r.games}</td><td class="is-num">${paOf(r)}</td>
+      <td class="is-num">${r.atBats ? fmtAvg(line.avg) : '-'}</td><td class="is-num">${paOf(r) ? fmtAvg(line.obp) : '-'}</td>
+      <td class="is-num">${plusText(p.baPlus)}</td><td class="is-num">${plusText(p.rpaPlus)}</td>
+      <td class="is-num"><strong>${me ? '' : score}</strong></td></tr>`;
+  };
+
+  const draw = () => {
+    const me = target();
+    const controls = `<span class="aces-select-wrap is-inline"><select class="aces-select is-sm" data-sim aria-label="Career or season">
+        <option value="career"${scope === 'career' ? ' selected' : ''}>Career</option>
+        ${seasons.map(s => `<option value="${esc(s)}"${scope === s ? ' selected' : ''}>${esc(seasonLabel(s))}</option>`).join('')}
+      </select></span>`;
+    const min = scope === 'career' ? SIM_CAREER_MIN_PA : SIM_SEASON_MIN_PA;
+    let body;
+    if (!me || paOf(me) < min) {
+      body = empty('Not enough plate appearances yet', `Similar players need ${min}+ PA ${scope === 'career' ? 'in a career' : 'in the season'}.`, 'users');
+    } else {
+      const list = scope === 'career'
+        ? similarPlayers(me, careers, CAREER_FEATURES, { limit: SIM_SHOWN, same })
+        : similarPlayers(me, seasonPool, SEASON_FEATURES, { limit: SIM_SHOWN, same });
+      body = list.length ? `<p class="pl-note">${scope === 'career'
+          ? `Careers closest to his in games, plate appearances, hits, runs, BA+, R/PA+ and OBP (players with ${SIM_CAREER_MIN_PA}+ PA).`
+          : `Seasons from any year closest to his ${esc(seasonLabel(scope))} in BA+, R/PA+, OBP, walk rate and plate appearances (${SIM_SEASON_MIN_PA}+ PA).`}
+          Scores are out of 1000; higher is closer. BA+ and R/PA+ compare each season with its own league.</p>
+        <div class="aces-table-wrap"><table class="aces-table is-compact pl-sim">
+          <thead><tr><th>Player</th><th class="is-num">G</th><th class="is-num">PA</th><th class="is-num">BA</th><th class="is-num">OBP</th>
+            <th class="is-num" title="Batting average against the league that season (100 = average)">BA+</th>
+            <th class="is-num" title="Runs per PA against the league that season (100 = average)">R/PA+</th>
+            <th class="is-num" title="Similarity score, out of 1000">Score</th></tr></thead>
+          <tbody>${rowHtml(me, 0, true)}${list.map(x => rowHtml(x.row, x.score)).join('')}</tbody>
+        </table></div>`
+        : empty('No close matches', 'There are not enough comparable players yet.', 'users');
+    }
+    host.innerHTML = card('Similar players', body, { iconName: 'users', extra: controls });
+    host.querySelector('[data-sim]').addEventListener('change', (e) => { scope = e.target.value; draw(); });
+  };
+  draw();
 }
 
 // ---------------------------------------------------------------------------

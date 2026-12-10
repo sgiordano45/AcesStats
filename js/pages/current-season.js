@@ -20,6 +20,7 @@ import { db, doc, getDoc, collection, getDocs, query, where } from '../core/fire
 import { getAllPlayerStatsOptimized } from '../data/player-stats.js';
 import { getSeasonGames } from '../data/games.js';
 import { applyTeamGames } from '../data/team-games.js';
+import { powerRanks } from '../data/elo-history.js';
 import { buildBattingRows } from '../ui/batting-stats.js';
 import { buildPitchingRows } from '../ui/pitching-stats.js';
 import { TEAM_COLORS } from '../ui/stat-columns.js';
@@ -162,6 +163,13 @@ function pyth(r) {
   return `${w}-${gp - w}`;
 }
 
+// Power rank (power-rankings.html), filled in after the first paint.
+function power(r) {
+  const p = S.power?.get(String(r.team || '').toLowerCase());
+  if (!p) return '<span class="cs-dim">-</span>';
+  return `<a class="cs-power" href="power-rankings.html?season=${encodeURIComponent(S.id)}" title="Power rank (rating ${p.rating})">${p.rank}</a>`;
+}
+
 function renderStandings() {
   const rows = S.standings;
   const started = rows.some(r => r.games);
@@ -174,6 +182,7 @@ function renderStandings() {
     <td class="is-num">${r.games && r.gamesBack ? r.gamesBack : '-'}</td>
     <td class="cs-form-cell">${form(r)}</td>
     <td class="is-num ${r.runDiff > 0 ? 'is-up' : r.runDiff < 0 ? 'is-down' : ''}">${r.games ? `${r.runDiff > 0 ? '+' : ''}${r.runDiff}` : '-'}</td>
+    <td class="is-num">${power(r)}</td>
     <td class="is-num is-opt">${r.runsFor}</td><td class="is-num is-opt">${r.runsAgainst}</td>
     <td class="is-num is-opt">${started ? sos(r.scheduleStrength) : '-'}</td><td class="is-num is-opt">${sos(r.remainingScheduleStrength)}</td>
     <td class="is-num is-opt">${pyth(r)}</td>
@@ -182,11 +191,12 @@ function renderStandings() {
   const table = `<div class="aces-table-wrap"><table class="aces-table is-compact cs-standings">
     <thead><tr><th scope="col" class="is-num">#</th><th scope="col">Team</th><th scope="col" class="is-num">W</th><th scope="col" class="is-num">L</th><th scope="col" class="is-num">T</th>
     <th scope="col" class="is-num">PCT</th><th scope="col" class="is-num">GB</th><th scope="col">Last 5</th><th scope="col" class="is-num">Diff</th>
+    <th scope="col" class="is-num" title="Power rank from team Elo ratings (Power rankings page)">Pwr</th>
     <th scope="col" class="is-num is-opt">RS</th><th scope="col" class="is-num is-opt">RA</th><th scope="col" class="is-num is-opt" title="Strength of schedule so far">SOS</th>
     <th scope="col" class="is-num is-opt" title="Strength of the games left">Rem SOS</th><th scope="col" class="is-num is-opt" title="Record expected from runs scored and allowed">Pyth</th>
     <th scope="col" class="is-num" title="Regular-season games left">Left</th></tr></thead>
     <tbody>${body}</tbody></table></div>
-    <p class="cs-note">${icon('lock')} seed clinched. SOS is the win percentage of the teams played (green easier, red harder); Pyth is the record runs scored and allowed point to.</p>`;
+    <p class="cs-note">${icon('lock')} seed clinched. SOS is the win percentage of the teams played (green easier, red harder); Pyth is the record runs scored and allowed point to. Pwr is the <a href="power-rankings.html?season=${esc(encodeURIComponent(S.id))}">power ranking</a>.</p>`;
   $('csStandings').innerHTML = card('Standings', table, {
     iconName: 'list',
     extra: `<div class="cs-head-actions"><a class="aces-btn is-sm is-ghost" href="teams.html?${esc(new URLSearchParams({ tab: 'stats', season: S.id }).toString())}#tsTable">${icon('table')}Team stats</a><a class="aces-btn is-sm is-ghost" href="projections.html">${icon('trending-up')}Seed odds</a><button class="aces-btn is-sm" type="button" data-share>${icon('share')}Share</button></div>`
@@ -436,6 +446,7 @@ async function main() {
     renderHead();
     renderNumbers();
     renderStandings();
+    powerRanks(S.id).then((m) => { S.power = m; renderStandings(); }).catch((err) => console.warn('[current-season] power ranks unavailable', err));
     renderGames();
     renderLeaders();
     renderBadges();

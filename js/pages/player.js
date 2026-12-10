@@ -504,7 +504,8 @@ async function main() {
   // linkedPlayer / merged ID, which can differ from the display name.
   const isUid = isAuthUid(id);
   const legacyId = statIdOf(player || found.user) || toStatId(name);
-  const rows = player ? buildBattingRows([player]) : [];
+  // + stats (BA+, R/PA+, OPS+) are filled in by the Batting tab once the league is loaded.
+  const rows = player ? buildBattingRows([player], { league: false }) : [];
 
   const user = found.user ? { ...found.user, linked: true } : await findLinkedUser(name, id);
 

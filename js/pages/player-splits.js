@@ -13,10 +13,16 @@
 //                                             for those seasons they replace the splits above
 //                                             and same-day game log rows; season totals stay
 // 2025 game data is partial except 2025 Fall for Silver and White.
+//
+// "Team with and without him" (js/data/team-impact.js) reads his teammates'
+// game docs for each season shown, once per season.
 
 import { db, doc, getDoc, collection, getDocs, query, where } from '../core/firebase.js';
 import { mountStatTable } from '../ui/table.js';
 import { parseStatSeasonId, sortSeasonIds } from '../domain/season-ids.js';
+import { getSeasonGames } from '../data/games.js';
+import { loadTeamImpact, hasImpactData, linePct, lineDiffPerGame } from '../data/team-impact.js';
+import { fmtAvg } from '../ui/format.js';
 import {
   esc, icon, card, empty, emptyCard, seasonLabel, seasonSortKey, ZERO_BAT, addBat, batSplitTable,
   battingLogConfig, gameLogRows, teamName, cap, slug, baseSeasonId, gameDate
@@ -133,6 +139,7 @@ export async function render(el, ctx) {
     <div data-split-note></div>
     <div class="pl-splits" data-split-cards></div>
     <div data-split-opp></div>
+    <div data-split-impact></div>
     ${card('Game log', '<div data-split-log></div>', { iconName: 'list' })}`;
 
   const log = mountStatTable(el.querySelector('[data-split-log]'), battingLogConfig('glog'), {
@@ -191,7 +198,68 @@ export async function render(el, ctx) {
 
     const shown = scope === 'career' ? games : games.filter(g => baseSeasonId(g.seasonId) === scope);
     log.setRows(gameLogRows(shown));
+    drawImpact(el.querySelector('[data-split-impact]'), ctx, list);
   };
   draw();
   el.querySelector('[data-split-scope]').addEventListener('change', (e) => { scope = e.target.value; draw(); });
+}
+
+// ---------------------------------------------------------------------------
+// Team with and without him (game-level stats, 2025 on)
+// ---------------------------------------------------------------------------
+
+const seasonGames = new Map();
+const gamesOf = (sid) => {
+  if (!seasonGames.has(sid)) seasonGames.set(sid, getSeasonGames(sid).catch((err) => { seasonGames.delete(sid); throw err; }));
+  return seasonGames.get(sid);
+};
+let impactToken = 0;
+
+async function drawImpact(host, ctx, sids) {
+  const token = ++impactToken;
+  // His regular team each season (the one with the most PA).
+  const teams = sids.filter(hasImpactData).map((sid) => {
+    const r = ctx.rows.filter((x) => !x.sub && x.seasonId === sid).sort((a, b) => (b.atBats + b.walks) - (a.atBats + a.walks))[0];
+    return r ? { sid, team: r.team } : null;
+  }).filter(Boolean);
+  if (!teams.length) { host.innerHTML = ''; return; }
+  host.innerHTML = card('Team with and without him', '<span class="aces-skeleton is-row"></span><span class="aces-skeleton is-row"></span>', { iconName: 'scale' });
+
+  const total = { with: { g: 0, w: 0, l: 0, t: 0, rf: 0, ra: 0 }, without: { g: 0, w: 0, l: 0, t: 0, rf: 0, ra: 0 } };
+  let games = 0;
+  try {
+    const all = await ctx.allPlayers();
+    for (const { sid, team } of teams) {
+      const impact = await loadTeamImpact(all, sid, team, await gamesOf(sid));
+      const me = impact.rows.find((r) => r.key === ctx.legacyId || r.key === ctx.nameId || r.id === ctx.id);
+      if (!me) continue;
+      games += impact.games.length;
+      for (const side of ['with', 'without']) for (const k of Object.keys(total[side])) total[side][k] += me[side][k];
+    }
+  } catch (err) {
+    console.warn('[player-splits] with/without unavailable', err);
+    if (token === impactToken) host.innerHTML = '';
+    return;
+  }
+  if (token !== impactToken) return;
+  if (!total.with.g) { host.innerHTML = ''; return; }
+
+  const rec = (l) => (l.g ? `${l.w}-${l.l}${l.t ? `-${l.t}` : ''}` : '-');
+  const pct = (l) => (l.g ? fmtAvg(linePct(l)) : '-');
+  const rd = (l) => { const v = lineDiffPerGame(l); return v === null ? '-' : `${v > 0 ? '+' : ''}${v.toFixed(1)}`; };
+  const a = linePct(total.with), b = linePct(total.without);
+  const swing = a !== null && b !== null ? a - b : null;
+  const one = teams.length === 1 ? teams[0] : null;
+  const link = one ? `<a href="team.html?team=${encodeURIComponent(one.team)}&tab=impact&impact=${encodeURIComponent(one.sid)}">Every ${esc(one.team)} player</a>` : '';
+  host.innerHTML = card('Team with and without him', `
+    <div class="aces-table-wrap"><table class="aces-table is-compact">
+      <thead><tr><th></th><th class="is-num">G</th><th class="is-num">W-L</th><th class="is-num">Win %</th><th class="is-num" title="Run differential per game">RD/G</th></tr></thead>
+      <tbody>
+        <tr><td>With him</td><td class="is-num">${total.with.g}</td><td class="is-num">${rec(total.with)}</td><td class="is-num">${pct(total.with)}</td><td class="is-num">${rd(total.with)}</td></tr>
+        <tr><td>Without him</td><td class="is-num">${total.without.g || '-'}</td><td class="is-num">${rec(total.without)}</td><td class="is-num">${pct(total.without)}</td><td class="is-num">${rd(total.without)}</td></tr>
+      </tbody></table></div>
+    <p class="pl-note">${swing === null ? 'His team has not played a game without him in this span.'
+      : `His team's win % is <strong>${swing >= 0 ? '+' : ''}${Math.round(swing * 1000)} points</strong> ${swing >= 0 ? 'better' : 'worse'} with him.`}
+      From ${games} game${games === 1 ? '' : 's'} with stats entered for his team${teams.length > 1 ? ` across ${teams.length} seasons` : ''}; forfeits left out.
+      It shows who was there, not cause and effect. ${link}</p>`, { iconName: 'scale' });
 }

@@ -114,6 +114,7 @@ export const NAV_HUBS = [
       { id: 'current-season', href: 'current-season.html', label: 'Standings', icon: 'list',
         also: ['current-season-team.html', 'season.html'] },
       { id: 'schedule', href: 'schedule.html', label: 'Schedule', icon: 'calendar-days' },
+      { id: 'power-rankings', href: 'power-rankings.html', label: 'Power rankings', icon: 'trending-up' },
       // Playoffs: the phase limits when each page can show; Bracket, Clinching and
       // Championship preview are also switched on by hand in siteConfig/navigation/pages
       // (late regular season / once the final is set). Projections runs all regular season.
