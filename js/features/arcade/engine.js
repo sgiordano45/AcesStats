@@ -118,12 +118,32 @@ export const catchRadius = (p) => 2.8 + 1.3 * unit(p.ratings.range);
  */
 function makeSide(t) {
   const roster = {};
-  for (const p of t.players) roster[p.id] = { id: p.id, name: p.name, bats: p.bats || '', ratings: { ...p.ratings }, line: p.line || null };
+  for (const p of t.players) {
+    roster[p.id] = { id: p.id, name: p.name, bats: p.bats || '', number: p.number != null && p.number !== '' ? String(p.number) : '', ratings: { ...p.ratings }, line: p.line || null };
+  }
   const box = Object.fromEntries(t.players.map((p) => [p.id, { ab: 0, h: 0, d: 0, t: 0, hr: 0, r: 0, rbi: 0, bb: 0, so: 0 }]));
-  return {
-    name: t.name, short: t.short || t.name, color: t.color, roster, lineup: [...t.lineup], field: { ...t.field },
-    box, pit: { outs: 0, r: 0, h: 0, bb: 0, so: 0 }, runs: [], hits: 0, next: 0
+  const side = {
+    name: t.name, short: t.short || t.name, color: t.color, logo: t.logo || '', roster, lineup: [...t.lineup], field: { ...t.field },
+    box, pit: newPitLine(), pitLines: {}, pitOrder: [], runs: [], hits: 0, next: 0,
+    appeared: [...t.lineup],   // everyone who has been in the lineup, in order (subs added as they come in)
+    removed: []                // taken out: done for the day
   };
+  usePitcher(side, side.field.P);
+  return side;
+}
+
+const newPitLine = () => ({ outs: 0, r: 0, h: 0, bb: 0, so: 0, pitches: 0 });
+function usePitcher(side, id) {
+  if (!id) return;
+  if (!side.pitLines[id]) side.pitLines[id] = newPitLine();
+  if (!side.pitOrder.includes(id)) side.pitOrder.push(id);
+}
+/** Charge the pitcher on the mound (and the team line): k is outs, r, h, bb, so or pitches. */
+function pitAdd(g, k, n = 1) {
+  const t = fieldTeam(g);
+  t.pit[k] += n;
+  usePitcher(t, t.field.P);
+  t.pitLines[t.field.P][k] += n;
 }
 
 /**
@@ -170,6 +190,9 @@ export function createGame({ away, home, human = 0, innings = 7, difficulty = 'p
   };
   g.maxInnings = g.innings + 3;
   startPA(g);
+  // The matchup card first (A to play ball).
+  g.view = 'intro';
+  g.introT = 0;
   return g;
 }
 
@@ -197,6 +220,7 @@ function batsFor(batter) {
 }
 
 function startPA(g) {
+  cpuManage(g);
   const b = currentBatter(g);
   g.view = 'pitch';
   g.play = null;
@@ -244,14 +268,15 @@ function judgePitch(ball) {
 function pitchError(g, pitcher, human) {
   // The person aims; the pitcher's rating decides how close it comes. Height
   // misses are the big one: aim at the top of the legal band and a shaky
-  // pitcher will float a few over 12 ft.
+  // pitcher will float a few over 12 ft. A tired arm misses by more.
   const u = unit(pitcher.ratings.pitch);
-  const k = human ? 0.9 : 1;
+  const tired = 1 + FATIGUE.miss * fatigueOf(g, 1 - g.half, pitcher.id);
+  const k = (human ? 0.9 : 1) * tired;
   return {
     x: gauss(g.rng) * (0.3 + 0.55 * (1 - u)) * k,
     y: gauss(g.rng) * (0.75 + 1.3 * (1 - u)) * k,
-    h: gauss(g.rng) * (0.7 + 1.4 * (1 - u)) * (human ? 1.15 : 1),
-    wild: g.rng() < 0.03 * (1 - u)
+    h: gauss(g.rng) * (0.7 + 1.4 * (1 - u)) * (human ? 1.15 : 1) * tired,
+    wild: g.rng() < 0.03 * (1 - u) * tired
   };
 }
 
@@ -271,6 +296,7 @@ function releasePitch(g) {
   // The landing spot as thrown; a nudge in flight moves it (worked out again on landing).
   pa.phase = 'flight';
   pa.t = 0;
+  pitAdd(g, 'pitches');
   emit(g, 'pitch');
   if (!humanBats(g)) planCpuSwing(g);
 }
@@ -444,13 +470,12 @@ function finishPitch(g) {
   pa.wait = pa.ump ? 1.6 : 0.9;
   pa.next = 'pitch';
   const batter = currentBatter(g);
-  const pit = fieldTeam(g).pit;
   const box = batTeam(g).box[batter.id];
   if (c.done === 'BB') {
     banner(g, 'BALL FOUR', { color: '#9fe870' });
     say(g, `${batter.name} walks.`);
     box.bb += 1;
-    pit.bb += 1;
+    pitAdd(g, 'bb');
     walk(g);
     pa.wait = Math.max(pa.wait, 1.2);
     pa.next = 'pa';
@@ -460,8 +485,8 @@ function finishPitch(g) {
     say(g, foulOut ? `${batter.name} fouls off strike three: out.` : `${batter.name} strikes out.`);
     box.ab += 1;
     box.so += 1;
-    pit.so += 1;
-    pit.outs += 1;
+    pitAdd(g, 'so');
+    pitAdd(g, 'outs');
     g.outs += 1;
     emit(g, 'out');
     pa.wait = 1.2;
@@ -492,7 +517,7 @@ function scoreRun(g, runnerId, batterId) {
   g.line[g.half][g.inning - 1] = (g.line[g.half][g.inning - 1] || 0) + 1;
   if (t.box[runnerId]) t.box[runnerId].r += 1;
   if (batterId && t.box[batterId]) t.box[batterId].rbi += 1;
-  fieldTeam(g).pit.r += 1;
+  pitAdd(g, 'r');
   emit(g, 'run');
 }
 
@@ -502,7 +527,7 @@ function unscoreRun(g, runnerId, batterId) {
   g.line[g.half][g.inning - 1] -= 1;
   if (t.box[runnerId]) t.box[runnerId].r -= 1;
   if (batterId && t.box[batterId]) t.box[batterId].rbi -= 1;
-  fieldTeam(g).pit.r -= 1;
+  pitAdd(g, 'r', -1);
 }
 
 function nextBatter(g) {
@@ -1125,7 +1150,7 @@ function recordOut(g, r, how) {
   r.how = how;
   g.outs += 1;
   play.outs.push({ id: r.id, how, base: r.isBatter && r.A === 0 ? 1 : r.forceBase || r.A + 1, batter: r.isBatter });
-  fieldTeam(g).pit.outs += 1;
+  pitAdd(g, 'outs');
   emit(g, 'out', { how });
   // A force out removes the force on the runners ahead of him.
   if (how === 'force') for (const x of play.runners) if (x.start > r.start) x.forced = false;
@@ -1410,7 +1435,6 @@ function classify(g) {
   const batterR = play.runners.find((r) => r.isBatter);
   const batter = batTeam(g).roster[batterR.id];
   const box = batTeam(g).box[batter.id];
-  const pit = fieldTeam(g).pit;
   const outs = play.outs.length;
   const batterOut = batterR.out;
   const forceOther = play.outs.some((o) => !o.batter && o.how === 'force');
@@ -1429,7 +1453,7 @@ function classify(g) {
   if (['s', 'd', 't', 'hr'].includes(kind)) {
     box.h += 1;
     batTeam(g).hits += 1;
-    pit.h += 1;
+    pitAdd(g, 'h');
     if (kind === 'd') box.d += 1;
     if (kind === 't') box.t += 1;
     if (kind === 'hr') box.hr += 1;
@@ -1480,8 +1504,8 @@ function endPlay(g) {
       const box = batTeam(g).box[batter.id];
       box.ab += 1;
       box.so += 1;
-      fieldTeam(g).pit.so += 1;
-      fieldTeam(g).pit.outs += 1;
+      pitAdd(g, 'so');
+      pitAdd(g, 'outs');
       g.outs += 1;
       banner(g, 'FOUL OUT', { color: '#ff7a6b' });
       say(g, `${batter.name} fouls off strike three: out.`);
@@ -1510,6 +1534,132 @@ function endPlay(g) {
 }
 
 // ---------------------------------------------------------------------------
+// Managing: substitutions, pitching changes, fatigue
+// ---------------------------------------------------------------------------
+// The league's way: a sub takes the man's spot in the order and in the field,
+// and the man taken out is done for the day. Changes happen between pitches
+// (not with the ball in play). Pinch-hitting for the man at the plate keeps
+// the count; subbing for a runner on base is a pinch runner.
+
+/** Fatigue curve: a pitcher is fresh for 45 pitches (rating 20) to 85 (rating 80), then tires over 40 more. */
+export const FATIGUE = Object.freeze({ fresh: [45, 85], over: 40, max: 1.5, miss: 0.7, cpuPull: 0.6 });
+
+/** How tired a pitcher is: 0 fresh, 1 gassed (up to 1.5). */
+export function fatigueOf(g, side, id) {
+  const t = g.teams[side];
+  const p = t.roster[id];
+  if (!p) return 0;
+  const n = t.pitLines[id]?.pitches || 0;
+  const fresh = FATIGUE.fresh[0] + (FATIGUE.fresh[1] - FATIGUE.fresh[0]) * unit(p.ratings.pitch);
+  return clamp((n - fresh) / FATIGUE.over, 0, FATIGUE.max);
+}
+
+/** Can the lineup change right now? Between pitches only. */
+export const canManage = (g) => !g.over && g.view === 'pitch' && !!g.pa && g.pa.phase === 'ready';
+
+/** Players on the bench (not in the lineup, not taken out). */
+export function benchOf(g, side) {
+  const t = g.teams[side];
+  return Object.keys(t.roster).filter((id) => !t.lineup.includes(id) && !t.removed.includes(id));
+}
+
+/** Where a player is playing ('P', 'SS', ...), or ''. */
+export function slotOf(g, side, id) {
+  const t = g.teams[side];
+  return Object.keys(t.field).find((s) => t.field[s] === id) || '';
+}
+
+function doSubIn(g, side, outId, inId, why = '') {
+  const t = g.teams[side];
+  const i = t.lineup.indexOf(outId);
+  if (i < 0 || !benchOf(g, side).includes(inId)) return false;
+  t.lineup[i] = inId;
+  const slot = slotOf(g, side, outId);
+  if (slot) t.field[slot] = inId;
+  t.removed.push(outId);
+  if (!t.appeared.includes(inId)) t.appeared.push(inId);
+  if (slot === 'P') usePitcher(t, inId);
+  const name = t.roster[inId].name;
+  const out = t.roster[outId].name;
+  // At the plate or on base right now?
+  if (side === g.half) {
+    const b = g.bases.indexOf(outId);
+    if (b >= 0) {
+      g.bases[b] = inId;
+      say(g, `${name} pinch-runs for ${out}.`);
+      banner(g, 'PINCH RUNNER', { color: '#ffffff', sub: name.toUpperCase(), ms: 1400 });
+      return true;
+    }
+    if (g.pa && g.pa.batter === outId) {
+      g.pa.batter = inId;
+      g.pa.bats = batsFor(t.roster[inId]);
+      say(g, `${name} pinch-hits for ${out}.`);
+      banner(g, 'PINCH HITTER', { color: '#ffffff', sub: name.toUpperCase(), ms: 1400 });
+      return true;
+    }
+  }
+  if (slot === 'P' && side !== g.half && g.pa) g.pa.pitcher = inId;
+  say(g, `${why || 'Substitution'}: ${name} replaces ${out}${slot ? ` at ${slot}` : ''}.`);
+  banner(g, why ? why.toUpperCase() : 'SUBSTITUTION', { color: '#ffffff', sub: name.toUpperCase(), ms: 1400 });
+  return true;
+}
+
+function doSwap(g, side, aId, bId, why = '') {
+  const t = g.teams[side];
+  const a = slotOf(g, side, aId);
+  const b = slotOf(g, side, bId);
+  if (!a || !b || a === b) return false;
+  t.field[a] = bId;
+  t.field[b] = aId;
+  if (a === 'P' || b === 'P') {
+    usePitcher(t, t.field.P);
+    if (side !== g.half && g.pa) g.pa.pitcher = t.field.P;
+  }
+  say(g, `${why || 'Switch'}: ${t.roster[bId].name} to ${a}, ${t.roster[aId].name} to ${b}.`);
+  banner(g, why ? why.toUpperCase() : 'SWITCH', { color: '#ffffff', sub: `${t.roster[bId].name.toUpperCase()} TO ${a}`, ms: 1400 });
+  return true;
+}
+
+/** A bench player replaces outId (batting spot and field spot). */
+export function substitute(g, side, outId, inId) {
+  if (!canManage(g)) return false;
+  return doSubIn(g, side, outId, inId);
+}
+
+/** Two players in the field trade positions. */
+export function switchPositions(g, side, aId, bId) {
+  if (!canManage(g)) return false;
+  return doSwap(g, side, aId, bId);
+}
+
+/** New pitcher: from the bench (he takes the pitcher's spot), or a fielder (they trade places). */
+export function changePitcher(g, side, inId) {
+  if (!canManage(g)) return false;
+  const t = g.teams[side];
+  const cur = t.field.P;
+  if (inId === cur) return false;
+  emit(g, 'manage');
+  return slotOf(g, side, inId) ? doSwap(g, side, cur, inId, 'Pitching change') : doSubIn(g, side, cur, inId, 'Pitching change');
+}
+
+/** The computer's manager: gets a tired pitcher out if there's a decent arm left. */
+function cpuManage(g) {
+  const side = 1 - g.half;
+  if (g.human === side || g.over) return;
+  const t = g.teams[side];
+  const cur = t.field.P;
+  if (fatigueOf(g, side, cur) < FATIGUE.cpuPull) return;
+  const curPitch = t.roster[cur].ratings.pitch;
+  const options = [...benchOf(g, side), ...t.lineup.filter((id) => id !== cur)]
+    .filter((id) => fatigueOf(g, side, id) === 0 && !(t.pitLines[id]?.pitches > 0))
+    .sort((a, b) => t.roster[b].ratings.pitch - t.roster[a].ratings.pitch);
+  const best = options[0];
+  if (!best || t.roster[best].ratings.pitch < curPitch - 12) return;
+  if (slotOf(g, side, best)) doSwap(g, side, cur, best, 'Pitching change');
+  else doSubIn(g, side, cur, best, 'Pitching change');
+}
+
+// ---------------------------------------------------------------------------
 // The step
 // ---------------------------------------------------------------------------
 
@@ -1521,6 +1671,15 @@ export function step(g, dt, input = NO_INPUT) {
   const inp = { held: input.held || {}, pressed: input.pressed || {} };
   g.t += dt;
   if (g.banner && g.t > g.banner.until) g.banner = null;
+  if (g.view === 'intro') {
+    g.introT += dt;
+    if (inp.pressed.a || inp.pressed.start || g.introT > (g.human === null ? 3 : 12)) {
+      g.view = 'pitch';
+      banner(g, 'PLAY BALL!', { color: '#ffd84a', ms: 1200 });
+      emit(g, 'half');
+    }
+    return;
+  }
   if (g.view === 'pitch') pitchView(g, dt, inp);
   else if (g.view === 'field') fieldView(g, dt, inp);
 }

@@ -32,7 +32,7 @@ const rowDepth = (sy) => (CAM.h * CAM.f) / (sy - CAM.hz) + CAM.y;
 const ART = {
   batter: [
     '.....cccc.....', '....cccccc....', '....cccccccc..', '.....hhhss....', '.....hhhss....', '......ss......',
-    '....jjjjjj....', '...jjjjjjjj...', '...jjnnnnjj...', '...jjnjjnjj...', '...jjnnnnjj...', '...jjjjjjjj...',
+    '....jjjjjj....', '...jjjjjjjj...', '...jjjjjjjj...', '...jjjjjjjj...', '...jjjjjjjj...', '...jjjjjjjj...',
     '....jjjjjj....', '....bbbbbb....', '....pppppp....', '...ppppppp....', '...ppp..ppp...', '..ppp....pp...',
     '..pp.....ppp..', '..pp......pp..', '..pp......pp..', '.ppp......ppp.', '.pp........pp.', '.pp........pp.',
     '.kk........kk.', 'kkk........kkk'
@@ -101,7 +101,7 @@ function art(name, color, skin, flip = false) {
  * A picture -> an NES-looking sprite: shrunk to w pixels wide, colors
  * stepped down, see-through edges made hard, and a dark outline.
  */
-function pixelate(img, w) {
+function pixelate(img, w, { outline = true } = {}) {
   const h = Math.round((img.naturalHeight * w) / img.naturalWidth);
   const c = document.createElement('canvas');
   c.width = w;
@@ -125,7 +125,7 @@ function pixelate(img, w) {
   const o = out.getContext('2d');
   const solid = (i, j) => i >= 0 && j >= 0 && i < w && j < h && d[(j * w + i) * 4 + 3] > 0;
   o.fillStyle = 'rgba(20,18,14,0.75)';
-  for (let j = -1; j <= h; j += 1) {
+  for (let j = -1; outline && j <= h; j += 1) {
     for (let i = -1; i <= w; i += 1) {
       if (!solid(i, j) && (solid(i - 1, j) || solid(i + 1, j) || solid(i, j - 1) || solid(i, j + 1))) o.fillRect(i + 1, j + 1, 1, 1);
     }
@@ -181,6 +181,17 @@ export class ArcadeView {
 
   setZoom(mode) { this.zoomMode = mode; }
 
+  /** The two teams' logos (image URLs, '' for none), shown 8-bit on the matchup card. */
+  setLogos(urls = []) {
+    this.logos = [null, null];
+    urls.forEach((url, i) => {
+      if (!url) return;
+      const img = new Image();
+      img.onload = () => { this.logos[i] = pixelate(img, 36, { outline: false }); };
+      img.src = url;
+    });
+  }
+
   /** The overhead field and the behind-the-plate scene for a park, drawn once each. */
   backgrounds(key) {
     if (!this.fieldBgs[key]) { this.sf.setPark(key); this.fieldBgs[key] = this.sf.base; }
@@ -192,14 +203,15 @@ export class ArcadeView {
   draw(g, dt = 1 / 60) {
     usePark(g.park?.key);
     this.bg = this.backgrounds(PARK.key);
-    const view = g.view === 'field' && g.play ? 'field' : 'pitch';
+    const view = g.view === 'intro' ? 'intro' : g.view === 'field' && g.play ? 'field' : 'pitch';
     if (view !== this.lastView) {
       this.flash = 0.18;
       if (view === 'field') this.resetCamera(g);
       this.lastView = view;
     }
     const ctx = this.ctx;
-    if (view === 'field') this.drawField(g, dt);
+    if (view === 'intro') this.drawIntro(g);
+    else if (view === 'field') this.drawField(g, dt);
     else this.drawPitch(g);
     if (this.flash > 0) {
       ctx.fillStyle = `rgba(255,255,255,${(this.flash / 0.18) * 0.55})`;
@@ -320,6 +332,8 @@ export class ArcadeView {
     const by = Math.round(bp.y - bh2 + 2);
     drawBall();
     x.drawImage(bimg, bx, by, bw, bh2);
+    // His number on his back (from the team's roster), in the shirt's contrast color.
+    if (batter.number) drawNumber(x, batter.number, bx + bw / 2, by + 2 * 8, 2, inkOn(off.color));
     // Bat and hands: up behind his head, then around through the zone.
     const swing = pa?.swing;
     let k = 0;
@@ -361,6 +375,32 @@ export class ArcadeView {
 
     const ctx = this.ctx;
     ctx.drawImage(this.pv, 0, 0, PW, PH, 0, 0, W, H);
+  }
+
+  /** The matchup card: logos, names, the park, the starting pitchers. */
+  drawIntro(g) {
+    const x = this.pctx;
+    x.fillStyle = '#0d1b3e';
+    x.fillRect(0, 0, PW, PH);
+    // A border, NES menu style.
+    x.fillStyle = '#ffffff';
+    x.fillRect(4, 4, PW - 8, 2); x.fillRect(4, PH - 6, PW - 8, 2); x.fillRect(4, 4, 2, PH - 8); x.fillRect(PW - 6, 4, 2, PH - 8);
+    textBox(x, 'BACKYARD ACES', PW / 2, 20, { size: 9, color: '#ffd84a', bg: null });
+    const sides = [{ t: g.teams[0], cx: 58, label: 'AWAY' }, { t: g.teams[1], cx: PW - 58, label: 'HOME' }];
+    sides.forEach(({ t, cx, label }, i) => {
+      const logo = this.logos?.[i];
+      if (logo) x.drawImage(logo, Math.round(cx - logo.width), 40, logo.width * 2, logo.height * 2);
+      else { x.fillStyle = t.color; x.fillRect(cx - 24, 44, 48, 48); }
+      textBox(x, label, cx, 120, { size: 5, color: '#9fb3d9', bg: null });
+      wrapText(x, t.name.toUpperCase(), cx, 132, 96, 7, t.color === '#1a1a1a' ? '#ffffff' : '#ffffff');
+      const p = t.roster[t.field.P];
+      textBox(x, 'PITCHER', cx, 160, { size: 5, color: '#9fb3d9', bg: null });
+      wrapText(x, `${p.number ? `#${p.number} ` : ''}${nameTag(p.name)}`, cx, 172, 100, 6, '#ffffff');
+    });
+    textBox(x, 'VS', PW / 2, 70, { size: 12, color: '#ff7a6b', bg: null });
+    textBox(x, (g.park?.name || 'Senior Field').toUpperCase(), PW / 2, 196, { size: 6, color: '#9fe870', bg: null });
+    if (Math.floor(g.t * 2) % 2 === 0 && g.human !== null) textBox(x, 'PRESS A', PW / 2, 218, { size: 7, color: '#ffffff', bg: null });
+    this.ctx.drawImage(this.pv, 0, 0, PW, PH, 0, 0, W, H);
   }
 
   drawAim(x, pa) {
@@ -878,4 +918,40 @@ function drawDreamsFence(x, pk) {
       break;
     }
   }
+}
+
+// 3 x 5 digits for jersey numbers.
+const DIGITS = {
+  0: ['111', '101', '101', '101', '111'], 1: ['010', '110', '010', '010', '111'], 2: ['111', '001', '111', '100', '111'],
+  3: ['111', '001', '111', '001', '111'], 4: ['101', '101', '111', '001', '001'], 5: ['111', '100', '111', '001', '111'],
+  6: ['111', '100', '111', '101', '111'], 7: ['111', '001', '001', '010', '010'], 8: ['111', '101', '111', '101', '111'],
+  9: ['111', '101', '111', '001', '111']
+};
+/** A jersey number (up to two digits) centered at cx, top at y, in pixels of size px. */
+function drawNumber(x, num, cx, y, px, color) {
+  const ds = String(num).replace(/\D/g, '').slice(0, 2);
+  if (!ds) return;
+  const w = (ds.length * 4 - 1) * px;
+  let left = Math.round(cx - w / 2);
+  x.fillStyle = color;
+  for (const d of ds) {
+    DIGITS[d].forEach((row, j) => [...row].forEach((on, i) => { if (on === '1') x.fillRect(left + i * px, y + j * px, px, px); }));
+    left += 4 * px;
+  }
+}
+
+/** Pixel-font text on one or two centered lines, wrapped to maxW. */
+function wrapText(x, text, cx, y, maxW, size, color) {
+  x.save();
+  x.font = `${size}px ${FONT}`;
+  const words = text.split(/\s+/);
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    const t = cur ? `${cur} ${w}` : w;
+    if (x.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+  }
+  if (cur) lines.push(cur);
+  x.restore();
+  lines.slice(0, 2).forEach((l, i) => textBox(x, l, cx, y + i * (size + 4), { size, color, bg: null }));
 }

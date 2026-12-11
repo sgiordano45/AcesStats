@@ -17,8 +17,9 @@ import { seasonLabel } from '../domain/season-ids.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
 import {
   createGame, step, takeEvents, INNINGS_CHOICES, DIFFICULTY,
-  currentBatter, currentPitcher, humanBats, humanFields, batTeam, fieldTeam, ipText
+  currentBatter, currentPitcher, humanBats, humanFields, batTeam, fieldTeam, ipText, fatigueOf
 } from '../features/arcade/engine.js';
+import { ManageMenu } from '../features/arcade/manage.js';
 import { ArcadeView } from '../features/arcade/render.js';
 import { Pad } from '../features/arcade/input.js';
 import { Sfx, soundFor } from '../features/arcade/sound.js';
@@ -238,7 +239,30 @@ function sideFor(entry, format, { road = false, avoid = null, withSeason = false
   if (road) color = '#9aa0a6';
   if (avoid && color === avoid) color = SPARE.find((c) => c !== avoid);
   const name = withSeason ? `${seasonLabel(entry.seasonId)} ${capWords(entry.team)}` : capWords(entry.team);
-  return { name, short: name.toUpperCase(), color, players, lineup: battingOrder(nineP), field };
+  return { name, short: name.toUpperCase(), color, logo: `logos/${entry.team}.png`, players, lineup: battingOrder(nineP), field };
+}
+
+// The team logos, boiled down to 8-bit for the scoreboard: url -> data URL (or '' if missing).
+const LOGO8 = new Map();
+function logo8(url) {
+  if (!url) return '';
+  if (LOGO8.has(url)) return LOGO8.get(url);
+  LOGO8.set(url, '');
+  const img = new Image();
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = 16;
+      c.height = Math.max(1, Math.round((img.naturalHeight * 16) / img.naturalWidth));
+      const x = c.getContext('2d');
+      x.imageSmoothingQuality = 'high';
+      x.drawImage(img, 0, 0, c.width, c.height);
+      LOGO8.set(url, c.toDataURL());
+      S.hud = '';
+    } catch { /* leave the color swatch */ }
+  };
+  img.src = url;
+  return '';
 }
 
 function startGame() {
@@ -268,11 +292,13 @@ function startGame() {
     conditions,
     park: formatOf(format).park
   });
+  S.view?.setLogos([away.logo, home.logo]);
   S.hud = '';
   S.pending = {};
   show('arGame');
   if (!S.view) S.view = new ArcadeView($('arCanvas'), { zoom: st.zoom });
   else S.view.setZoom(st.zoom);
+  S.view.setLogos([away.logo, home.logo]);
   S.view.lastView = null;
   $('arCond').textContent = CONDITIONS[conditions]?.label || '';
   $('arCond').hidden = conditions === 'perfect';
@@ -299,11 +325,12 @@ function loop(now) {
   const frame = Math.min(0.1, (now - S.last) / 1000);
   S.last = now;
   const inp = S.pad.read();
-  if (inp.pressed.start) togglePause();
+  if (S.menu.isOpen) S.menu.input(inp);
+  else if (inp.pressed.start) togglePause();
   if (inp.pressed.a || inp.pressed.b) S.sfx.unlock();
   // A press waits for the next game step (on a fast screen a frame can go by without one).
   for (const [k, v] of Object.entries(inp.pressed)) if (v) S.pending[k] = true;
-  if (!g.paused) {
+  if (!g.paused && !S.menu.isOpen) {
     S.acc += frame;
     while (S.acc >= DT) {
       step(g, DT, { held: inp.held, pressed: S.pending });
@@ -320,12 +347,25 @@ function loop(now) {
   renderHud(g);
 }
 
+/** Pause: open the menu (subs, pitching changes, the lineup card). Again: close it. */
 function togglePause() {
   const g = S.game;
   if (!g || g.over) return;
-  g.paused = !g.paused;
-  $('arPause').textContent = g.paused ? 'Resume' : 'Pause';
-  $('arPause').setAttribute('aria-pressed', String(g.paused));
+  if (S.menu.isOpen) { S.menu.close(); return; }
+  g.paused = true;
+  S.menu.open(g);
+  $('arPause').textContent = 'Resume';
+  $('arPause').setAttribute('aria-pressed', 'true');
+}
+
+function menuClosed() {
+  const g = S.game;
+  if (g) g.paused = false;
+  S.pending = {};
+  S.acc = 0;
+  S.hud = '';
+  $('arPause').textContent = 'Pause / manage';
+  $('arPause').setAttribute('aria-pressed', 'false');
 }
 
 function basesSvg(bases) {
@@ -342,6 +382,7 @@ function avgOf(p) {
 }
 
 function hint(g) {
+  if (g.view === 'intro') return g.human === null ? 'Watching the computer play itself.' : 'Press A to play ball. Pause (Start) any time between pitches for subs and pitching changes.';
   if (g.human === null) return 'Watching the computer play itself.';
   if (g.view === 'field' && g.play) {
     if (humanFields(g)) {
@@ -361,11 +402,18 @@ function renderHud(g) {
   const [aw, hm] = g.teams;
   const arrow = g.half ? '▼' : '▲';
   const outs = [0, 1, 2].map((i) => `<i class="${i < g.outs ? 'is-on' : ''}"></i>`).join('');
-  const key = JSON.stringify([g.score, g.inning, g.half, g.outs, g.count, g.bases, b.id, p.id, g.view, g.play?.ball?.state, g.play?.controlled?.slot, g.over]);
+  const ft = fieldTeam(g);
+  const pitches = ft.pitLines[p.id]?.pitches || 0;
+  const tired = fatigueOf(g, 1 - g.half, p.id);
+  const key = JSON.stringify([g.score, g.inning, g.half, g.outs, g.count, g.bases, b.id, p.id, pitches, g.view, g.play?.ball?.state, g.play?.controlled?.slot, g.over]);
   if (key === S.hud) return;
   S.hud = key;
+  const mark = (t) => {
+    const src = logo8(t.logo);
+    return src ? `<img class="ar-logo" src="${src}" alt="">` : `<span class="ar-sw" style="background:${esc(t.color)}"></span>`;
+  };
   const team = (t, i) => `<div class="ar-team${g.half === i && !g.over ? ' is-up' : ''}">
-    <span class="ar-sw" style="background:${esc(t.color)}"></span><span class="ar-tn">${esc(t.name)}</span><b>${g.score[i]}</b></div>`;
+    ${mark(t)}<span class="ar-tn">${esc(t.name)}</span><b>${g.score[i]}</b></div>`;
   $('arBoard').innerHTML = `
     <div class="ar-teams">${team(aw, 0)}${team(hm, 1)}</div>
     <div class="ar-state">
@@ -376,8 +424,10 @@ function renderHud(g) {
     </div>`;
   const bt = batTeam(g).box[b.id];
   const today = bt && (bt.ab || bt.bb) ? ` · ${bt.h}-for-${bt.ab}` : '';
-  $('arMatch').innerHTML = `<span><span class="ar-k">AB</span> ${esc(b.name)} <span class="ar-dim">${avgOf(b)}${today}</span></span>
-    <span><span class="ar-k">P</span> ${esc(p.name)}</span>`;
+  const no = (x) => (x.number ? `#${esc(x.number)} ` : '');
+  const tiredTag = tired >= 1 ? ' <span class="ar-tired" data-tired="GASSED">GASSED</span>' : tired >= 0.3 ? ' <span class="ar-tired" data-tired="TIRED">TIRED</span>' : '';
+  $('arMatch').innerHTML = `<span><span class="ar-k">AB</span> ${no(b)}${esc(b.name)} <span class="ar-dim">${avgOf(b)}${today}</span></span>
+    <span><span class="ar-k">P</span> ${no(p)}${esc(p.name)} <span class="ar-dim">${pitches} P</span>${tiredTag}</span>`;
   $('arHint').textContent = hint(g);
 }
 
@@ -397,16 +447,21 @@ function finish() {
   const cells = (i) => Array.from({ length: n }, (_, k) => `<td>${g.line[i][k] ?? (k < g.line[i].length ? 0 : 'x')}</td>`).join('');
   const lineRow = (t, i) => `<tr><th scope="row"><span class="ar-sw" style="background:${esc(t.color)}"></span>${esc(t.name)}</th>${cells(i)}<td><b>${g.score[i]}</b></td><td>${t.hits}</td></tr>`;
   const box = (t) => {
-    const rows = t.lineup.map((id) => {
+    // Everyone who got in the game, subs included (taken out: dimmed).
+    const rows = t.appeared.map((id) => {
       const p = t.roster[id];
       const s = t.box[id];
-      return `<tr><th scope="row">${esc(p.name)}</th><td>${s.ab}</td><td>${s.r}</td><td>${s.h}</td><td>${s.rbi}</td><td>${s.hr}</td><td>${s.bb}</td><td>${s.so}</td></tr>`;
+      const out = t.removed.includes(id);
+      return `<tr${out ? ' class="ar-subbed"' : ''}><th scope="row">${p.number ? `<span class="ar-dim">#${esc(p.number)}</span> ` : ''}${esc(p.name)}</th><td>${s.ab}</td><td>${s.r}</td><td>${s.h}</td><td>${s.rbi}</td><td>${s.hr}</td><td>${s.bb}</td><td>${s.so}</td></tr>`;
     }).join('');
-    const pid = t.field.P;
+    const pitching = t.pitOrder.map((id) => {
+      const L = t.pitLines[id];
+      return `${esc(t.roster[id].name)}, ${ipText(L.outs)} IP, ${L.r} R, ${L.h} H, ${L.bb} BB, ${L.so} SO, ${L.pitches} pitches`;
+    }).join('; ');
     return `<div class="aces-table-wrap"><table class="aces-table ar-box"><caption>${esc(t.name)}</caption>
       <thead><tr><th scope="col">Batter</th><th>AB</th><th>R</th><th>H</th><th>RBI</th><th>HR</th><th>BB</th><th>SO</th></tr></thead>
       <tbody>${rows}</tbody></table></div>
-      <p class="ar-note">Pitching: ${esc(t.roster[pid].name)}, ${ipText(t.pit.outs)} IP, ${t.pit.r} R, ${t.pit.h} H, ${t.pit.bb} BB, ${t.pit.so} SO</p>`;
+      <p class="ar-note">Pitching: ${pitching}</p>`;
   };
   let head = 'Final';
   if (g.human !== null) {
@@ -454,6 +509,7 @@ const { profile } = await initPage({ title: 'Backyard Aces Arcade' });
 S.profile = profile;
 S.pad = new Pad({ dpad: $('arDpad'), a: $('arA'), b: $('arB'), start: $('arStart') });
 S.pad.enabled = false;
+S.menu = new ManageMenu($('arMenu'), { onClose: menuClosed, onQuit: quit });
 $('arPause').addEventListener('click', togglePause);
 $('arQuit').addEventListener('click', quit);
 $('arSound').addEventListener('click', () => { S.sfx.toggle(); updateSoundBtn(); });

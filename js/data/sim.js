@@ -64,7 +64,7 @@ export async function loadSimPool(seasonId) {
     const teamName = r.data.teamName || r.id.slice(sid.length + 1);
     for (const p of r.data.players || []) {
       if (!p?.name) continue;
-      roster.push({ id: p.id || p.playerId || '', name: p.name, team: teamName, position: p.position || '-', bats: p.bats || '' });
+      roster.push({ id: p.id || p.playerId || '', name: p.name, team: teamName, position: p.position || '-', bats: p.bats || '', number: p.number ?? '' });
     }
   }
 
@@ -76,7 +76,8 @@ export async function loadSimPool(seasonId) {
   const saved = savedSnap?.exists() ? savedSnap.data() : {};
   const { players, league } = buildPool({ roster, statDocs, seasonId: sid, saved: saved.players || {} });
   const bats = new Map(roster.map((r) => [r.id, r.bats]));
-  players.forEach((p) => { p.bats = normBats(bats.get(p.id)); });
+  const numbers = new Map(roster.map((r) => [r.id, r.number]));   // jersey numbers (the arcade puts them on backs)
+  players.forEach((p) => { p.bats = normBats(bats.get(p.id)); p.number = numbers.get(p.id) ?? ''; });
 
   // The Sofa Kings, from the model player's line (rostered this season or not).
   let model = players.find((p) => p.id === BOSS.model);
@@ -94,7 +95,7 @@ export async function loadSimPool(seasonId) {
     for (const r of docs) {
       const teamName = r.data.teamName || r.id.slice(season.length + 1);
       for (const p of r.data.players || []) {
-        if (p?.name) rosterEntries[season].push({ id: p.id || p.playerId || '', name: p.name, team: teamName, position: p.position || '-', bats: normBats(p.bats) });
+        if (p?.name) rosterEntries[season].push({ id: p.id || p.playerId || '', name: p.name, team: teamName, position: p.position || '-', bats: normBats(p.bats), number: p.number ?? '' });
       }
     }
   }

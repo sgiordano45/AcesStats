@@ -87,7 +87,7 @@ export function buildSeasonTeam({ entry, statDocs, rosterEntries = {}, current =
   const team = entry.team;
   const curById = new Map(current.map((p) => [p.id, p]));
   const copy = (p) => ({
-    id: p.id, name: p.name, team: p.team, position: p.position, pos: p.pos, bats: p.bats || '',
+    id: p.id, name: p.name, team: p.team, position: p.position, pos: p.pos, bats: p.bats || '', number: p.number ?? '',
     ratings: { ...p.ratings }, line: p.line, ovr: p.ovr, bestSlot: p.bestSlot
   });
 
@@ -147,6 +147,7 @@ export function buildSeasonTeam({ entry, statDocs, rosterEntries = {}, current =
       position: ros?.position ?? cur?.position ?? '-',
       pos,
       bats: ros?.bats || cur?.bats || '',
+      number: ros?.number ?? cur?.number ?? '',
       ratings,
       line,
       ovr,
