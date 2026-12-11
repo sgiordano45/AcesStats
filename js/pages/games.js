@@ -1,8 +1,8 @@
 // js/pages/games.js
 // games.html: the Play hub. The daily puzzles (with a Done mark and today's
 // progress when signed in), the weekly and season games (Pick'em, DFS, the
-// boxes pool when it's switched on), what's coming, and each daily puzzle's
-// top five.
+// boxes pool when it's switched on), Backyard Aces Softball (a card to its own
+// page, backyard-aces.html), what's coming, and each daily puzzle's top five.
 //
 // Data: each puzzle's stats docs ({collection}/{uid}: gamesPlayed, wins,
 // perfectGames, currentStreak, displayName) and today's game
@@ -71,16 +71,16 @@ const LEAGUE = [
   { page: 'boxes-pool', href: 'boxes-pool.html', title: 'NFL Boxes Pool', icon: 'grid', badge: 'Pool',
     text: 'Football squares for Thanksgiving and the Super Bowl. Prizes for each quarter.',
     facts: ['Numbers drawn before kickoff'] },
-  { page: 'sim', href: 'sim.html', title: 'Backyard Aces Softball', icon: 'play', badge: 'New',
-    text: 'Draft nine real Aces against a computer manager and play seven innings at Senior Field, weather and ground rules included.',
-    facts: ['Seven managers to beat', 'Your record and pennants'] },
-  { page: 'sim-career', href: 'sim-career.html', title: 'Career Mode', icon: 'play', badge: 'New', signIn: true,
-    text: 'Play your own Aces career: swing for your at-bats, train between games, and chase titles season after season.',
-    facts: ['Summer, fall and offseason', 'Leaderboard and Hall of Fame'] },
   { page: 'aces-23-0', href: 'aces-23-0.html', title: 'Aces 23-0', icon: 'shuffle', badge: 'Challenge',
     text: 'Spin a season and team, draft four hitters and a pitcher, and try to go 23-0.',
     facts: ['Play any time'] }
 ];
+
+// Backyard Aces Softball: one card here, the three games on their own page (backyard-aces.html).
+// pages: its games' nav-config page IDs; the card shows while any of them is switched on.
+const BACKYARD = { pages: ['sim', 'sim-career', 'sim-arcade'], href: 'backyard-aces.html', title: 'Backyard Aces Softball', icon: 'softball', badge: '3 games',
+  text: 'The real Aces, rated from their real stats. Draft and manage a team, play a whole career, or pick up the controller in the arcade.',
+  facts: ['Draft and Manage', 'Career Mode', 'Arcade'] };
 
 const SOON = [
   { title: 'Aces Trivia', icon: 'book', text: 'Questions from league history and the record book.' }
@@ -128,6 +128,9 @@ function renderCards() {
   $('gmDaily').innerHTML = DAILY.map(dailyCard).join('');
   const league = LEAGUE.filter((g) => isPageVisible(g.page) !== false);
   $('gmLeague').innerHTML = league.map(leagueCard).join('');
+  const backyard = BACKYARD.pages.some((p) => isPageVisible(p) !== false);
+  $('gmBackyardSec').hidden = !backyard;
+  $('gmBackyard').innerHTML = backyard ? leagueCard(BACKYARD).replace('gm-card', 'gm-card is-featured') : '';
   $('gmSoon').innerHTML = SOON.map(soonCard).join('');
   renderProgress();
 }
