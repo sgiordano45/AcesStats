@@ -641,7 +641,7 @@ async function renderOffseason() {
 
   const links = [
     ['recap.html', 'book', 'Year in review', 'The season in stories and numbers'],
-    ['sim-career.html', 'play', 'Career Mode', 'Play your own Aces career'],
+    ['backyard-aces.html', 'softball', 'Backyard Aces', 'Draft, Career Mode and the Arcade'],
     // Wrapped follows the nav's siteConfig/navigation/pages/wrapped switch, so it stays off until that's flipped on.
     ...(isPageVisible('wrapped') ? [['aces-wrapped.html', 'sparkles', 'Aces Wrapped', 'Your year in story cards']] : []),
     ['champions.html', 'trophy', 'Champions', 'Every title, every season'],
