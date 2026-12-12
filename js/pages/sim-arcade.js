@@ -6,10 +6,12 @@
 // The game: js/features/arcade/engine.js (rules and physics, no DOM).
 // Drawing: js/features/arcade/render.js. Controls: js/features/arcade/input.js.
 // Teams and ratings: the same pool as Backyard Aces Softball (js/data/sim.js).
-// Two modes: an exhibition (one game; the record is kept in this browser,
-// acesArcade.v1) and a tournament (a playoff run with the real formats and
-// seeds from the real standings: js/features/arcade/tournament.js, saved on
-// the account in arcadeRuns/{uid}, js/data/arcade.js).
+// Three modes: an exhibition (one game; the record is kept in this browser,
+// acesArcade.v1), a season (your team through the real schedule, standings
+// and then the playoffs: js/features/arcade/season.js) and a tournament (a
+// playoff run with the real formats and seeds from the real standings:
+// js/features/arcade/tournament.js). Seasons and tournaments are saved on the
+// account in arcadeRuns/{uid} (js/data/arcade.js).
 
 import { initPage, pageReady } from '../core/app.js';
 import { loadSimPool } from '../data/sim.js';
@@ -17,7 +19,7 @@ import { getSeasonGames } from '../data/games.js';
 import { loadArcade, saveArcade } from '../data/arcade.js';
 import { SLOTS, reviveLeague, formatOf, formatForSeason, leagueSummary } from '../domain/sim-ratings.js';
 import { battingOrder, CONDITIONS, randomConditions, makeTeam, newGame, simToEnd } from '../domain/sim-engine.js';
-import { seedOrder } from '../domain/standings.js';
+import { seedOrder, normalizeGames, computeStandings } from '../domain/standings.js';
 import { bestNine, fieldSlots } from '../domain/sim-teams.js';
 import { seasonLabel } from '../domain/season-ids.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
@@ -32,6 +34,10 @@ import { Sfx, soundFor } from '../features/arcade/sound.js';
 import {
   newRun, myNextGame, simOthers, recordMine, status as runStatus, finishLine, seedOf, sidesOf, seriesList
 } from '../features/arcade/tournament.js';
+import {
+  newSeason, roundRobin, nextMineIdx, advance, simOthers as simSeasonOthers, recordGame as recordSeasonResult,
+  myRecord, standings as seasonStandings
+} from '../features/arcade/season.js';
 import { confirmModal } from '../ui/modal.js';
 import { showToast } from '../ui/toast.js';
 
@@ -61,6 +67,7 @@ const S = {
   uid: '',
   arcade: { run: null, titles: 0, history: [] },   // the saved tournament and trophies
   tour: null,         // the tournament game being played: { seriesId, gameIdx, t1, t2, home }
+  seasonIdx: null,    // the season game being played (index into the season's games)
   hud: '',
   pending: {}         // button presses not yet given to the game
 };
@@ -87,7 +94,7 @@ function saveResult(g) {
 // ---------------------------------------------------------------------------
 
 function show(which) {
-  for (const id of ['arSetup', 'arHub', 'arGame', 'arFinal']) $(id).hidden = id !== which;
+  for (const id of ['arSetup', 'arHub', 'arSeasonHub', 'arGame', 'arFinal']) $(id).hidden = id !== which;
 }
 
 /** Teams grouped by season (newest first). */
@@ -120,7 +127,15 @@ function renderSetup() {
   const rec = readRecord();
   const run = S.arcade.run;
   const going = run && !run.closed;
+  const sea = S.arcade.season;
+  const seaGoing = sea && !sea.closed;
+  const seaRec = seaGoing ? myRecord(sea) : null;
   $('arSetup').innerHTML = `
+    ${seaGoing ? `<div class="aces-card ar-card ar-resume">
+      <h2 class="aces-card-title">Season in progress</h2>
+      <p>${esc(seasonLabel(sea.seasonId))} ${esc(teamName(sea.team))} · ${seaRec.w}-${seaRec.l}${seaRec.t ? `-${seaRec.t}` : ''}${sea.done ? ' · regular season over' : ''}</p>
+      <div class="ar-actions"><button class="aces-btn is-primary" type="button" id="arResumeSeason">Back to the season</button></div>
+    </div>` : ''}
     ${going ? `<div class="aces-card ar-card ar-resume">
       <h2 class="aces-card-title">Tournament in progress</h2>
       <p>${esc(teamName(run.team))}, seed #${seedOf(run, run.team)} · ${esc(runStatus(run).line)}</p>
@@ -132,6 +147,7 @@ function renderSetup() {
         <div class="aces-field"><label class="aces-label" for="arKind">Mode</label>
           <span class="aces-select-wrap"><select class="aces-select" id="arKind">
             <option value="exhibition"${prev.kind !== 'tournament' ? ' selected' : ''}>Exhibition: one game</option>
+            <option value="season"${prev.kind === 'season' ? ' selected' : ''}>Season: the real schedule</option>
             <option value="tournament"${prev.kind === 'tournament' ? ' selected' : ''}>Tournament: the playoffs</option></select></span></div>
         <div class="aces-field"><label class="aces-label" for="arYou">Your team</label>
           <span class="aces-select-wrap"><select class="aces-select" id="arYou">${teamOptions(mineKey)}</select></span></div>
@@ -187,21 +203,28 @@ function renderSetup() {
   pitchers('arOppPitch', oppKey, prev.opp === oppKey ? prev.oppPitch : '');
   // Tournament: your team, innings, difficulty and the rest; the bracket sets opponents and home.
   const kind = () => {
-    const tour = $('arKind').value === 'tournament';
-    $('arSetup').querySelectorAll('[data-ex]').forEach((el) => { el.hidden = tour; });
-    $('arTourNote').hidden = !tour;
+    const mode = $('arKind').value;
+    const tour = mode === 'tournament';
+    const season = mode === 'season';
+    $('arSetup').querySelectorAll('[data-ex]').forEach((el) => { el.hidden = tour || season; });
+    $('arTourNote').hidden = !tour && !season;
     const you = S.teams.find((t) => t.key === $('arYou').value);
+    if (season && you) {
+      $('arTourNote').textContent = `${seasonLabel(you.seasonId)}: ${capWords(you.team)}'s real schedule, game by game. Play your games (or sim them); the computer sims everyone else's as the weeks go by, and the standings use the league's tiebreakers. Then the playoffs, seeded by how it finished. Saved ${S.uid ? 'on your account' : 'in this browser (sign in to keep it on your account)'}.`;
+    }
     if (tour && you) {
       const n = S.teams.filter((t) => t.seasonId === you.seasonId).length;
       const summer = formatForSeason(you.seasonId) === 'summer';
       $('arTourNote').textContent = `${seasonLabel(you.seasonId)} playoffs, ${n} teams: ${summer ? 'every round best of 3' : n === 11 ? 'the league\'s double elimination' : 'single elimination'}, seeded by the real standings. You play your games; the computer sims the rest. Saved ${S.uid ? 'on your account' : 'in this browser (sign in to keep it on your account)'}.`;
     }
-    $('arGo').textContent = tour ? (going ? 'Start a new tournament' : 'Start the tournament') : 'Play ball';
+    $('arGo').textContent = tour ? (going ? 'Start a new tournament' : 'Start the tournament')
+      : season ? (seaGoing ? 'Start a new season' : 'Start the season') : 'Play ball';
   };
   $('arYou').addEventListener('change', () => { note(); kind(); pitchers('arPitch', $('arYou').value, ''); });
   $('arOpp').addEventListener('change', () => { note(); pitchers('arOppPitch', $('arOpp').value, ''); });
   $('arKind').addEventListener('change', kind);
   $('arResume')?.addEventListener('click', () => renderHub());
+  $('arResumeSeason')?.addEventListener('click', () => renderSeasonHub());
   note();
   kind();
   $('arGo').addEventListener('click', async () => {
@@ -221,6 +244,7 @@ function renderSetup() {
       assist: $('arAssist').checked
     };
     if (S.setup.kind === 'tournament') await startTournament();
+    else if (S.setup.kind === 'season') await startSeason();
     else startGame();
   });
 }
@@ -248,6 +272,8 @@ function controlsCard({ open = false } = {}) {
     <p>Left and right aim where it lands, up and down set the arc (the meter shows the legal 6 to 12 ft). <b>A</b> pitches. Your pitcher's rating decides how close it comes to what you aimed: the white mark on the meter shows where the arc really topped out, so aiming at the edge of the legal band is a risk. Hold left or right early in its flight to bend it a little. Flat or too high, and Chris the ump lets you know.</p>
     <h3 class="ar-h3">Fielding</h3>
     <p>You run the fielder with the arrow over his head, the one nearest the ball. <b>B</b> switches to the next fielder (nearest the ball first). Catch it by getting to it. Then throw: <b>A</b> plus a direction, like the bases on the diamond: <b>right</b> first, <b>up</b> second, <b>left</b> third, <b>down</b> home. <b>A</b> alone throws ahead of the lead runner. Step on a bag for a force, touch a runner for a tag. <b>B</b> plus a direction runs him to that bag.</p>
+    <h3 class="ar-h3">Season</h3>
+    <p>Pick Season as the mode and take your team through its real schedule. Play your games or sim them; the computer sims the other games as the calendar moves, and the standings use the league's tiebreakers (two tied: head to head; three or more: runs against, then run differential). When it's over, the final standings seed the playoffs.</p>
     <h3 class="ar-h3">Tournament</h3>
     <p>Pick Tournament as the mode and take your team through its season's playoffs, seeded by the real standings: the fall's double elimination or the summer's best-of-3 rounds. You play your games (or sim one); the computer sims everyone else's. Playoff games go extra innings until someone wins. Quit a game and it's still your next one. The run is saved on your account, so you can pick it up later on any device.</p>
     <h3 class="ar-h3">Senior Field (fall teams, nine a side)</h3>
@@ -329,6 +355,7 @@ function startGame() {
   const home = st.side === 0 ? theirs : mine;
   if (away.color === home.color) away.color = '#9aa0a6';
   S.tour = null;
+  S.seasonIdx = null;
   launch({
     away, home, human: st.mode === 'watch' ? null : st.side, innings: st.innings, difficulty: st.difficulty,
     assist: st.assist, weather: st.weather, zoom: st.zoom, park: formatOf(format).park
@@ -544,21 +571,26 @@ function simSide(key, format) {
   return makeTeam({ name: teamName(key), color: colorOf(entry.team), cpu: true, players: nineP, lineup: battingOrder(nineP), field });
 }
 
+/** Sim one game (box score, js/domain/sim-engine.js): [home score, away score]. noTies: replay a tie. */
+function simScore(homeKey, awayKey, format, { noTies = false } = {}) {
+  const league = format === 'summer' && S.pool.summerLeague ? S.pool.summerLeague : S.pool.league;
+  let last = [0, 0];
+  for (let tries = 0; tries < 6; tries += 1) {
+    const g = newGame({
+      away: simSide(awayKey, format), home: simSide(homeKey, format),
+      league: leagueSummary(league), conditions: randomConditions(), park: formatOf(format).park
+    });
+    simToEnd(g);
+    last = [g.score[1], g.score[0]];
+    if (!noTies || last[0] !== last[1]) return last;
+  }
+  return [last[0] + 1, last[1]];
+}
+
 /** Sim one bracket game (replayed until someone wins): [score for nx.t1, score for nx.t2]. */
 function simCpuGame(nx) {
-  const run = S.arcade.run;
-  const league = run.format === 'summer' && S.pool.summerLeague ? S.pool.summerLeague : S.pool.league;
-  for (let tries = 0; tries < 6; tries += 1) {
-    const t1Home = nx.home === nx.t1;
-    const away = simSide(t1Home ? nx.t2 : nx.t1, run.format);
-    const home = simSide(t1Home ? nx.t1 : nx.t2, run.format);
-    const g = newGame({ away, home, league: leagueSummary(league), conditions: randomConditions(), park: formatOf(run.format).park });
-    simToEnd(g);
-    const s1 = t1Home ? g.score[1] : g.score[0];
-    const s2 = t1Home ? g.score[0] : g.score[1];
-    if (s1 !== s2) return [s1, s2];
-  }
-  return nx.home === nx.t1 ? [1, 0] : [0, 1];
+  const [hs, as] = simScore(nx.home, nx.home === nx.t1 ? nx.t2 : nx.t1, S.arcade.run.format, { noTies: true });
+  return nx.home === nx.t1 ? [hs, as] : [as, hs];
 }
 
 /** The run just ended (champion crowned): into the history once, a trophy if it's yours. */
@@ -603,6 +635,7 @@ function playTournamentGame() {
   const home = mineHome ? mine : theirs;
   if (away.color === home.color) away.color = '#9aa0a6';
   S.tour = { seriesId: nx.series.id, gameIdx: nx.gameIdx, t1: nx.t1, t2: nx.t2, home: nx.home, series: nx.series };
+  S.seasonIdx = null;
   const set = run.settings;
   launch({
     away, home, human: mineHome ? 1 : 0, innings: set.innings, difficulty: set.difficulty, assist: set.assist,
@@ -717,7 +750,7 @@ function renderHub({ retry = true } = {}) {
       ${games ? `<h3 class="ar-tour-h">YOUR GAMES</h3><ol class="ar-tour-games">${games}</ol>` : ''}
       <h3 class="ar-tour-h">BRACKET</h3>
       <div class="ar-tour-bracket">${bracketHtml(run)}</div>
-      <details class="ar-tour-seeds"><summary>Seeds (${run.seedSource === 'standings' ? 'from the real standings' : 'by team ratings'})</summary><ol>${seeds}</ol></details>
+      <details class="ar-tour-seeds"><summary>Seeds (${run.seedSource === 'standings' ? 'from the real standings' : run.seedSource === 'season' ? 'from your season' : 'by team ratings'})</summary><ol>${seeds}</ol></details>
       <div class="ar-actions">
         <button class="aces-btn" type="button" id="arHubSetup">Main menu</button>
         ${run.closed ? '<button class="aces-btn" type="button" id="arHubNew">New tournament</button>' : '<button class="aces-btn" type="button" id="arHubDrop">Drop this tournament</button>'}
@@ -742,6 +775,226 @@ function renderHub({ retry = true } = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Season
+// ---------------------------------------------------------------------------
+
+const seasonSim = (format) => (home, away) => simScore(home, away, format);
+const dayText = (key) => {
+  if (!key) return '';
+  const d = new Date(`${key}T12:00:00`);
+  return Number.isNaN(d.getTime()) ? key : d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+};
+
+/**
+ * The season's real regular-season schedule as team keys (games with a team
+ * not on this season's rosters are left out), and your team's real record.
+ * No schedule on file: a round robin.
+ */
+async function seasonSchedule(seasonId, teamKey) {
+  const keys = S.teams.filter((t) => t.seasonId === seasonId).map((t) => t.key);
+  const byName = new Map(keys.map((k) => [entryOf(k).team, k]));
+  try {
+    const raw = await getSeasonGames(seasonId);
+    const games = normalizeGames(raw).filter((g) => g.type === 'regular')
+      .map((g) => ({ id: g.id, date: g.dateKey, time: g.time, home: byName.get(String(g.home).toLowerCase()), away: byName.get(String(g.away).toLowerCase()) }))
+      .filter((g) => g.home && g.away && g.home !== g.away);
+    if (games.some((g) => g.home === teamKey || g.away === teamKey)) {
+      const realRow = computeStandings(raw, { asOf: '9999-12-31', extras: false }).find((r) => r.team.toLowerCase() === entryOf(teamKey).team);
+      const real = realRow && realRow.games ? { w: realRow.wins, l: realRow.losses, t: realRow.ties } : null;
+      return { schedule: games, source: 'schedule', real };
+    }
+  } catch (err) {
+    console.warn('[arcade] schedule not loaded; making one', err);
+  }
+  const year = String(seasonId).slice(0, 4);
+  return { schedule: roundRobin(keys, { start: formatForSeason(seasonId) === 'summer' ? `${year}-06-02` : `${year}-09-13` }), source: 'generated', real: null };
+}
+
+async function startSeason() {
+  const st = S.setup;
+  const you = entryOf(st.you);
+  if (!you) return;
+  const old = S.arcade.season;
+  if (old && !old.closed && !(await confirmModal('Start over? The season in progress will be dropped.', { confirmLabel: 'Start a new one' }))) return;
+  $('arGo').disabled = true;
+  const { schedule, source, real } = await seasonSchedule(you.seasonId, you.key);
+  const sea = newSeason({
+    seasonId: you.seasonId, format: formatForSeason(you.seasonId), team: you.key, schedule, source, real,
+    settings: { innings: st.innings, difficulty: st.difficulty, assist: st.assist, zoom: st.zoom, weather: st.weather }
+  });
+  advance(sea, seasonSim(sea.format));
+  S.arcade.season = sea;
+  await persist();
+  renderSeasonHub();
+}
+
+/** Your arcade game is over: record it, move the calendar to your next game, save. */
+function recordSeasonGame(g) {
+  const sea = S.arcade.season;
+  const idx = S.seasonIdx;
+  if (!sea || idx === null) return '';
+  const game = sea.games[idx];
+  const mineHome = game.home === sea.team;
+  recordSeasonResult(sea, idx, g.score[1], g.score[0], 'arcade');
+  advance(sea, seasonSim(sea.format));
+  persist();
+  const r = myRecord(sea);
+  const row = seasonStandings(sea).find((x) => x.team === sea.team);
+  const us = mineHome ? g.score[1] : g.score[0];
+  const them = mineHome ? g.score[0] : g.score[1];
+  return `${us > them ? 'A win' : us < them ? 'A loss' : 'A tie'}. ${capWords(entryOf(sea.team).team)} ${r.w}-${r.l}${r.t ? `-${r.t}` : ''}, ${ordinalOf(row?.rank || 0)} place.${sea.done ? ' The regular season is over.' : ''}`;
+}
+
+const ordinalOf = (n) => `${n}${['th', 'st', 'nd', 'rd'][(n % 100 > 10 && n % 100 < 14) ? 0 : n % 10 < 4 ? n % 10 : 0]}`;
+
+function playSeasonGame() {
+  const sea = S.arcade.season;
+  const idx = nextMineIdx(sea);
+  if (idx < 0) return;
+  const game = sea.games[idx];
+  const mineHome = game.home === sea.team;
+  const oppKey = mineHome ? game.away : game.home;
+  const mine = sideFor(entryOf(sea.team), sea.format, { pitcher: $('arSeaPitch')?.value || '' });
+  const theirs = sideFor(entryOf(oppKey), sea.format, { avoid: mine.color });
+  const away = mineHome ? theirs : mine;
+  const home = mineHome ? mine : theirs;
+  if (away.color === home.color) away.color = '#9aa0a6';
+  S.tour = null;
+  S.seasonIdx = idx;
+  const set = sea.settings;
+  launch({
+    away, home, human: mineHome ? 1 : 0, innings: set.innings, difficulty: set.difficulty, assist: set.assist,
+    weather: set.weather, zoom: set.zoom, park: formatOf(sea.format).park
+  });
+}
+
+async function simSeasonGames({ all = false } = {}) {
+  const sea = S.arcade.season;
+  const sim = seasonSim(sea.format);
+  do {
+    const idx = nextMineIdx(sea);
+    if (idx < 0) break;
+    const g = sea.games[idx];
+    const [hs, as] = sim(g.home, g.away);
+    recordSeasonResult(sea, idx, hs, as, 'sim');
+    advance(sea, sim);
+  } while (all);
+  if (nextMineIdx(sea) < 0) simSeasonOthers(sea, sim, { all: true });
+  await persist();
+  renderSeasonHub();
+}
+
+/** The regular season is over: the final standings seed a tournament. */
+async function seasonToPlayoffs() {
+  const sea = S.arcade.season;
+  const old = S.arcade.run;
+  if (old && !old.closed && !(await confirmModal('This replaces the tournament in progress with these playoffs.', { confirmLabel: 'Start the playoffs' }))) return;
+  const rows = seasonStandings(sea).map((r) => ({ team: r.team, w: r.w, l: r.l, t: r.t }));
+  const run = newRun({
+    seasonId: sea.seasonId, format: sea.format, team: sea.team, standings: rows, seedSource: 'season', settings: sea.settings
+  });
+  S.arcade.run = run;
+  simOthers(run, simCpuGame);
+  sea.closed = true;
+  await persist();
+  renderHub();
+}
+
+async function dropSeason() {
+  if (!(await confirmModal('Drop this season? It can\'t be picked up again.', { confirmLabel: 'Drop it' }))) return;
+  S.arcade.season = null;
+  await persist();
+  renderSetup();
+}
+
+function renderSeasonHub({ retry = true } = {}) {
+  const sea = S.arcade.season;
+  if (!sea) { renderSetup(); return; }
+  show('arSeasonHub');
+  const logo = (key) => {
+    const src = logo8(`logos/${entryOf(key)?.team}.png`);
+    return src ? `<img class="ar-logo is-lg" src="${src}" alt="">` : `<span class="ar-sw" style="background:${esc(colorOf(entryOf(key)?.team))}"></span>`;
+  };
+  const rec = myRecord(sea);
+  const table = seasonStandings(sea);
+  const me = table.find((r) => r.team === sea.team);
+  const mineGames = sea.games.map((g, i) => ({ g, i })).filter(({ g }) => g.home === sea.team || g.away === sea.team);
+  const idx = nextMineIdx(sea);
+  const playedN = mineGames.filter(({ g }) => g.played).length;
+  let next = '';
+  if (idx >= 0) {
+    const g = sea.games[idx];
+    const home = g.home === sea.team;
+    const opp = home ? g.away : g.home;
+    const oppRow = table.find((r) => r.team === opp);
+    next = `<div class="ar-tour-next">
+      <p class="ar-tour-k">GAME ${playedN + 1} OF ${mineGames.length}${g.date ? ` · ${esc(dayText(g.date).toUpperCase())}` : ''}</p>
+      <p class="ar-tour-vs">${logo(sea.team)}<span>${esc(teamName(sea.team))} ${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''}</span><b>${home ? 'VS' : 'AT'}</b><span>${esc(teamName(opp))} ${oppRow ? `${oppRow.w}-${oppRow.l}${oppRow.t ? `-${oppRow.t}` : ''}` : ''}</span>${logo(opp)}</p>
+      <p class="ar-tour-k">${home ? 'You\'re home (bat last).' : 'You\'re away (bat first).'}</p>
+      <div class="aces-field"><label class="aces-label" for="arSeaPitch">Your pitcher</label>
+        <span class="aces-select-wrap"><select class="aces-select" id="arSeaPitch">${pitcherOptions(entryOf(sea.team))}</select></span></div>
+      <div class="ar-actions">
+        <button class="aces-btn is-primary" type="button" id="arSeaPlay">Play ball</button>
+        <button class="aces-btn" type="button" id="arSeaSim">Sim this game</button>
+        <button class="aces-btn" type="button" id="arSeaSimAll">Sim the rest of the season</button>
+      </div>
+    </div>`;
+  } else {
+    next = `<div class="ar-tour-champ">REGULAR SEASON OVER: ${esc(ordinalOf(me?.rank || 0).toUpperCase())} PLACE, ${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''}</div>
+      ${sea.closed ? '' : '<div class="ar-actions"><button class="aces-btn is-primary" type="button" id="arSeaPlayoffs">Start the playoffs</button></div>'}`;
+  }
+  const rows = table.map((r) => `<tr${r.team === sea.team ? ' class="is-mine"' : ''}>
+    <td>${r.rank}</td><td>${esc(teamName(r.team))}</td><td>${r.w}</td><td>${r.l}</td><td>${r.t}</td>
+    <td>${r.w + r.l + r.t ? r.pct.toFixed(3).replace(/^0/, '') : '.000'}</td><td>${r.gb === 0 || r.gb === '0' ? '-' : esc(String(r.gb))}</td><td>${r.rf}</td><td>${r.ra}</td></tr>`).join('');
+  const sched = mineGames.map(({ g, i }) => {
+    const home = g.home === sea.team;
+    const opp = home ? g.away : g.home;
+    let res = '';
+    if (g.played) {
+      const us = home ? g.hs : g.as;
+      const them = home ? g.as : g.hs;
+      res = `<b class="${us > them ? 'is-w' : us < them ? 'is-l' : ''}">${us > them ? 'W' : us < them ? 'L' : 'T'} ${us}-${them}</b>${g.played === 'sim' ? ' <span class="ar-dim">sim</span>' : ''}`;
+    }
+    return `<li${i === idx ? ' class="is-next"' : ''}><span class="ar-dim">${esc(dayText(g.date))}</span> ${home ? 'vs' : 'at'} ${esc(teamName(opp))} ${res}</li>`;
+  }).join('');
+  const realLine = sea.real ? ` · REAL ${esc(seasonLabel(sea.seasonId).toUpperCase())}: ${sea.real.w}-${sea.real.l}${sea.real.t ? `-${sea.real.t}` : ''}` : '';
+  $('arSeasonHub').innerHTML = `
+    <div class="ar-tour">
+      <p class="ar-tour-k">${esc(seasonLabel(sea.seasonId).toUpperCase())} SEASON · ${sea.source === 'schedule' ? 'THE REAL SCHEDULE' : 'A ROUND ROBIN'}</p>
+      <h2 class="ar-tour-title">${logo(sea.team)} ${esc(teamName(sea.team).toUpperCase())} <span>${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''} · ${esc(ordinalOf(me?.rank || 0).toUpperCase())}</span></h2>
+      <p class="ar-tour-status">${me && me.gb ? `${esc(String(me.gb))} games back` : 'In first place'}${realLine}</p>
+      ${next}
+      <h3 class="ar-tour-h">STANDINGS</h3>
+      <div class="ar-sea-table-wrap"><table class="ar-sea-table">
+        <thead><tr><th></th><th>TEAM</th><th>W</th><th>L</th><th>T</th><th>PCT</th><th>GB</th><th>RF</th><th>RA</th></tr></thead>
+        <tbody>${rows}</tbody></table></div>
+      <h3 class="ar-tour-h">YOUR SCHEDULE</h3>
+      <ol class="ar-tour-games ar-sea-sched">${sched}</ol>
+      <div class="ar-actions">
+        <button class="aces-btn" type="button" id="arSeaSetup">Main menu</button>
+        ${sea.closed ? '' : '<button class="aces-btn" type="button" id="arSeaDrop">Drop this season</button>'}
+      </div>
+    </div>`;
+  $('arSeaPlay')?.addEventListener('click', () => { S.sfx.unlock(); playSeasonGame(); });
+  $('arSeaSim')?.addEventListener('click', () => simSeasonGames());
+  $('arSeaSimAll')?.addEventListener('click', async () => {
+    if (await confirmModal('Sim the rest of your games?', { confirmLabel: 'Sim them' })) simSeasonGames({ all: true });
+  });
+  $('arSeaPlayoffs')?.addEventListener('click', seasonToPlayoffs);
+  $('arSeaSetup').addEventListener('click', () => renderSetup());
+  $('arSeaDrop')?.addEventListener('click', dropSeason);
+  $('arSeasonHub').querySelector('.is-next')?.scrollIntoView({ block: 'nearest' });
+  if (retry) {
+    setTimeout(() => {
+      if ($('arSeasonHub').hidden || !$('arSeasonHub').querySelector('.ar-sw')) return;
+      const pick = $('arSeaPitch')?.value;
+      renderSeasonHub({ retry: false });
+      if (pick && $('arSeaPitch')) $('arSeaPitch').value = pick;
+    }, 500);
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Final
 // ---------------------------------------------------------------------------
 
@@ -751,8 +1004,8 @@ function finish() {
   cancelAnimationFrame(S.raf);
   S.pad.enabled = false;
   document.body.classList.remove('ar-playing');
-  const tourDone = S.tour ? recordTournamentGame(g) : null;
-  if (!S.tour) saveResult(g);
+  const tourDone = S.tour ? recordTournamentGame(g) : S.seasonIdx !== null ? recordSeasonGame(g) : null;
+  if (!S.tour && S.seasonIdx === null) saveResult(g);
   show('arFinal');
   const n = Math.max(g.innings, g.line[0].length, g.line[1].length);
   const cells = (i) => Array.from({ length: n }, (_, k) => `<td>${g.line[i][k] ?? (k < g.line[i].length ? 0 : 'x')}</td>`).join('');
@@ -789,17 +1042,19 @@ function finish() {
         <tbody>${lineRow(g.teams[0], 0)}${lineRow(g.teams[1], 1)}</tbody></table></div>
       ${tourDone ? `<p class="ar-tour-line">${esc(tourDone)}</p>` : ''}
       <div class="ar-actions">
-        ${S.tour ? '<button class="aces-btn is-primary" type="button" id="arToHub">Back to the tournament</button>' : `
+        ${S.tour ? '<button class="aces-btn is-primary" type="button" id="arToHub">Back to the tournament</button>'
+    : S.seasonIdx !== null ? '<button class="aces-btn is-primary" type="button" id="arToSeason">Back to the season</button>' : `
         <button class="aces-btn is-primary" type="button" id="arAgain">Rematch</button>
         <button class="aces-btn" type="button" id="arNew">New matchup</button>`}
       </div>
-      ${g.human !== null && !S.tour ? `<p class="ar-note">Your arcade record on this device: <strong>${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''}</strong></p>` : ''}
+      ${g.human !== null && !S.tour && S.seasonIdx === null ? `<p class="ar-note">Your arcade record on this device: <strong>${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''}</strong></p>` : ''}
     </div>
     <div class="aces-card ar-card">${box(g.teams[0])}${box(g.teams[1])}</div>
     <div class="aces-card ar-card"><h2 class="aces-card-title">Play-by-play</h2><ol class="ar-log">${g.log.map((l) => `<li><span class="ar-dim">${l.half ? 'B' : 'T'}${l.inning}</span> ${esc(l.text)}</li>`).join('')}</ol></div>`;
   $('arAgain')?.addEventListener('click', () => startGame());
   $('arNew')?.addEventListener('click', () => { S.game = null; renderSetup(); });
   $('arToHub')?.addEventListener('click', () => { S.game = null; S.tour = null; renderHub(); });
+  $('arToSeason')?.addEventListener('click', () => { S.game = null; S.seasonIdx = null; renderSeasonHub(); });
 }
 
 function quit() {
@@ -809,6 +1064,7 @@ function quit() {
   document.body.classList.remove('ar-playing');
   // Quitting a tournament game doesn't count it: it's still your next game.
   if (S.tour) { S.tour = null; renderHub(); return; }
+  if (S.seasonIdx !== null) { S.seasonIdx = null; renderSeasonHub(); return; }
   renderSetup();
 }
 
