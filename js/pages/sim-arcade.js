@@ -24,10 +24,11 @@ import { bestNine, fieldSlots } from '../domain/sim-teams.js';
 import { seasonLabel } from '../domain/season-ids.js';
 import { escapeHtml as esc, fmtAvg } from '../ui/format.js';
 import {
-  createGame, step, takeEvents, INNINGS_CHOICES, DIFFICULTY,
+  createGame, step, takeEvents,
   currentBatter, currentPitcher, humanBats, humanFields, batTeam, fieldTeam, ipText, fatigueOf
 } from '../features/arcade/engine.js';
 import { ManageMenu } from '../features/arcade/manage.js';
+import { FrontEnd } from '../features/arcade/frontend.js';
 import { ArcadeView } from '../features/arcade/render.js';
 import { Pad } from '../features/arcade/input.js';
 import { Sfx, soundFor } from '../features/arcade/sound.js';
@@ -69,6 +70,8 @@ const S = {
   tour: null,         // the tournament game being played: { seriesId, gameIdx, t1, t2, home }
   seasonIdx: null,    // the season game being played (index into the season's games)
   hud: '',
+  attract: false,     // the demo game behind the front end
+  front: null,        // FrontEnd (title screen and setup menus)
   pending: {}         // button presses not yet given to the game
 };
 
@@ -94,14 +97,7 @@ function saveResult(g) {
 // ---------------------------------------------------------------------------
 
 function show(which) {
-  for (const id of ['arSetup', 'arHub', 'arSeasonHub', 'arGame', 'arFinal']) $(id).hidden = id !== which;
-}
-
-/** Teams grouped by season (newest first). */
-function teamOptions(selected) {
-  const seasons = [...new Set(S.teams.map((t) => t.seasonId))];
-  return seasons.map((sid) => `<optgroup label="${esc(seasonLabel(sid))}">${S.teams.filter((t) => t.seasonId === sid)
-    .map((t) => `<option value="${esc(t.key)}"${t.key === selected ? ' selected' : ''}>${esc(capWords(t.team))}</option>`).join('')}</optgroup>`).join('');
+  for (const id of ['arHub', 'arSeasonHub', 'arGame', 'arFinal', 'arEmpty']) $(id).hidden = id !== which;
 }
 
 /**
@@ -116,137 +112,122 @@ function pitcherOptions(entry, selected = '') {
   return `<option value="">Best available</option>${sorted.map((p) => `<option value="${esc(p.id)}"${p.id === selected ? ' selected' : ''}>${esc(p.name)} (PIT ${p.ratings.pitch}${era(p.line)})</option>`).join('')}`;
 }
 
-function renderSetup() {
-  show('arSetup');
-  const prev = S.setup || {};
-  const linked = S.profile?.linkedPlayer ? S.pool.players.find((p) => p.name === S.profile.linkedPlayer) : null;
-  const cur = S.teams.filter((t) => t.seasonId === S.pool.seasonId);
-  const mineKey = prev.you || cur.find((t) => linked && t.team === String(linked.team).toLowerCase())?.key || (cur[0] || S.teams[0])?.key;
-  const mineSeason = S.teams.find((t) => t.key === mineKey)?.seasonId;
-  const oppKey = prev.opp || S.teams.find((t) => t.key !== mineKey && t.seasonId === mineSeason)?.key;
-  const rec = readRecord();
-  const run = S.arcade.run;
-  const going = run && !run.closed;
-  const sea = S.arcade.season;
-  const seaGoing = sea && !sea.closed;
-  const seaRec = seaGoing ? myRecord(sea) : null;
-  $('arSetup').innerHTML = `
-    ${seaGoing ? `<div class="aces-card ar-card ar-resume">
-      <h2 class="aces-card-title">Season in progress</h2>
-      <p>${esc(seasonLabel(sea.seasonId))} ${esc(teamName(sea.team))} · ${seaRec.w}-${seaRec.l}${seaRec.t ? `-${seaRec.t}` : ''}${sea.done ? ' · regular season over' : ''}</p>
-      <div class="ar-actions"><button class="aces-btn is-primary" type="button" id="arResumeSeason">Back to the season</button></div>
-    </div>` : ''}
-    ${going ? `<div class="aces-card ar-card ar-resume">
-      <h2 class="aces-card-title">Tournament in progress</h2>
-      <p>${esc(teamName(run.team))}, seed #${seedOf(run, run.team)} · ${esc(runStatus(run).line)}</p>
-      <div class="ar-actions"><button class="aces-btn is-primary" type="button" id="arResume">Back to the tournament</button></div>
-    </div>` : ''}
-    <div class="aces-card ar-card">
-      <h2 class="aces-card-title">Pick the matchup</h2>
-      <div class="ar-form">
-        <div class="aces-field"><label class="aces-label" for="arKind">Mode</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arKind">
-            <option value="exhibition"${prev.kind !== 'tournament' ? ' selected' : ''}>Exhibition: one game</option>
-            <option value="season"${prev.kind === 'season' ? ' selected' : ''}>Season: the real schedule</option>
-            <option value="tournament"${prev.kind === 'tournament' ? ' selected' : ''}>Tournament: the playoffs</option></select></span></div>
-        <div class="aces-field"><label class="aces-label" for="arYou">Your team</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arYou">${teamOptions(mineKey)}</select></span></div>
-        <div class="aces-field" data-ex><label class="aces-label" for="arOpp">Opponent</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arOpp">${teamOptions(oppKey)}</select></span></div>
-        <div class="aces-field" data-ex><label class="aces-label" for="arPitch">Your pitcher</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arPitch"></select></span></div>
-        <div class="aces-field" data-ex><label class="aces-label" for="arOppPitch">Their pitcher</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arOppPitch"></select></span></div>
-        <div class="aces-field" data-ex><label class="aces-label" for="arSide">You are</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arSide">
-            <option value="0"${prev.side === 0 ? ' selected' : ''}>Away (bat first)</option>
-            <option value="1"${prev.side === 1 ? ' selected' : ''}>Home (bat last)</option></select></span></div>
-        <div class="aces-field"><label class="aces-label" for="arInnings">Innings</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arInnings">
-            ${INNINGS_CHOICES.map((n) => `<option value="${n}"${(prev.innings || 3) === n ? ' selected' : ''}>${n}${n === 7 ? ' (mercy rule on)' : ''}</option>`).join('')}</select></span></div>
-        <div class="aces-field"><label class="aces-label" for="arDiff">Computer</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arDiff">
-            ${Object.entries(DIFFICULTY).map(([k, d]) => `<option value="${k}"${(prev.difficulty || 'pro') === k ? ' selected' : ''}>${d.label}</option>`).join('')}</select></span></div>
-        <div class="aces-field"><label class="aces-label" for="arWeather">Conditions</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arWeather">
-            <option value="perfect"${prev.weather !== 'random' ? ' selected' : ''}>Sunny and calm</option>
-            <option value="random"${prev.weather === 'random' ? ' selected' : ''}>Whatever the day brings</option></select></span></div>
-        <div class="aces-field"><label class="aces-label" for="arZoom">Camera</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arZoom">
-            <option value="close"${prev.zoom !== 'whole' ? ' selected' : ''}>Close, follows the ball</option>
-            <option value="whole"${prev.zoom === 'whole' ? ' selected' : ''}>Whole field</option></select></span></div>
-        <div class="aces-field" data-ex><label class="aces-label" for="arMode">Players</label>
-          <span class="aces-select-wrap"><select class="aces-select" id="arMode">
-            <option value="play"${prev.mode !== 'watch' ? ' selected' : ''}>You vs the computer</option>
-            <option value="watch"${prev.mode === 'watch' ? ' selected' : ''}>Watch the computer play itself</option></select></span></div>
-      </div>
-      <label class="ar-check"><input type="checkbox" id="arAssist"${prev.assist === false ? '' : ' checked'}>
-        Assist: your fielders run to the ball and your runners take the sure extra base on their own. You can always take over.</label>
-      <p class="ar-note" id="arNote"></p>
-      <p class="ar-note" id="arTourNote" hidden></p>
-      <button class="aces-btn is-primary ar-go" type="button" id="arGo">Play ball</button>
-      ${rec.w + rec.l + rec.t ? `<p class="ar-note">Your arcade record on this device: <strong>${rec.w}-${rec.l}${rec.t ? `-${rec.t}` : ''}</strong></p>` : ''}
-    </div>
-    ${controlsCard()}`;
-  const note = () => {
-    const you = S.teams.find((t) => t.key === $('arYou').value);
-    const same = $('arYou').value === $('arOpp').value;
-    const summer = you && formatForSeason(you.seasonId) === 'summer';
-    $('arNote').textContent = [
-      summer ? 'Summer rules: ten a side with four outfielders, at Field of Dreams. (Your team\'s season picks the field.)' : 'Fall rules: nine a side at Senior Field. (Your team\'s season picks the field.)',
-      same ? 'Same team on both sides: the visitors wear road grays.' : ''
-    ].filter(Boolean).join(' ');
+/**
+ * The front end: the title screen and the setup menus, inside the game
+ * (js/features/arcade/frontend.js), over a demo game the computer plays.
+ */
+function renderSetup({ kind = '' } = {}) {
+  S.tour = null;
+  S.seasonIdx = null;
+  startAttract();
+  S.front.open();
+  if (kind) S.front.begin(kind);   // straight to a mode's first screen (B goes back to the title)
+}
+
+/** A demo game behind the menus: two random teams from this season, the computer on both sides. */
+function startAttract() {
+  const pool = S.teams.filter((t) => t.seasonId === S.pool.seasonId);
+  const list = pool.length >= 2 ? pool : S.teams;
+  const a = list[Math.floor(Math.random() * list.length)];
+  let b = list[Math.floor(Math.random() * list.length)];
+  if (b === a) b = list[(list.indexOf(a) + 1) % list.length];
+  const format = formatForSeason(a.seasonId);
+  const away = sideFor(a, format);
+  const home = sideFor(b, format, { avoid: away.color });
+  S.attract = true;
+  launch({ away, home, human: null, innings: 3, difficulty: 'pro', assist: true, weather: 'perfect', zoom: 'close', park: formatOf(format).park, attract: true });
+  S.game.view = 'pitch';   // skip the matchup card in the demo
+}
+
+// Options kept in this browser (the front end's OPTIONS screen and READY? screen).
+const OPTS = 'acesArcade.options';
+const DEFAULT_OPTS = { innings: 3, difficulty: 'pro', weather: 'perfect', zoom: 'close', assist: true };
+function readOptions() {
+  try { return { ...DEFAULT_OPTS, ...(JSON.parse(localStorage.getItem(OPTS)) || {}) }; } catch { return { ...DEFAULT_OPTS }; }
+}
+
+/** A team's ratings bars for the team-select card: its best nine (ten in summer). */
+const CARDS = new Map();
+function teamCard(key) {
+  if (CARDS.has(key)) {
+    const c = CARDS.get(key);
+    c.logo = logo8(`logos/${entryOf(key)?.team}.png`) || c.logo;
+    return c;
+  }
+  const entry = entryOf(key);
+  const format = formatForSeason(entry.seasonId);
+  const players = S.pool.buildTeam(entry);
+  const { nine } = bestNine(players, { slots: fieldSlots(players.length, format) });
+  const ps = nine.map((id) => players.find((p) => p.id === id));
+  const avg = (k) => Math.round(ps.reduce((s, p) => s + p.ratings[k], 0) / Math.max(1, ps.length));
+  const stars = [...players].sort((a, b) => (b.ovr || 0) - (a.ovr || 0)).slice(0, 3)
+    .map((p) => `${p.number ? `#${p.number} ` : ''}${String(p.name).toUpperCase()}`);
+  const card = {
+    name: capWords(entry.team), color: colorOf(entry.team), logo: logo8(`logos/${entry.team}.png`), summer: format === 'summer',
+    bars: [
+      { label: 'CONTACT', value: avg('contact') }, { label: 'POWER', value: avg('power') }, { label: 'SPEED', value: avg('speed') },
+      { label: 'DEFENSE', value: Math.round((avg('range') + avg('arm')) / 2) },
+      { label: 'PITCHING', value: Math.max(...players.map((p) => p.ratings.pitch)) }
+    ],
+    stars
   };
-  // The pitcher lists follow the team picked; a team change goes back to its best arm.
-  const pitchers = (sel, key, keep) => { $(sel).innerHTML = pitcherOptions(S.teams.find((t) => t.key === key), keep); };
-  pitchers('arPitch', mineKey, prev.you === mineKey ? prev.pitch : '');
-  pitchers('arOppPitch', oppKey, prev.opp === oppKey ? prev.oppPitch : '');
-  // Tournament: your team, innings, difficulty and the rest; the bracket sets opponents and home.
-  const kind = () => {
-    const mode = $('arKind').value;
-    const tour = mode === 'tournament';
-    const season = mode === 'season';
-    $('arSetup').querySelectorAll('[data-ex]').forEach((el) => { el.hidden = tour || season; });
-    $('arTourNote').hidden = !tour && !season;
-    const you = S.teams.find((t) => t.key === $('arYou').value);
-    if (season && you) {
-      $('arTourNote').textContent = `${seasonLabel(you.seasonId)}: ${capWords(you.team)}'s real schedule, game by game. Play your games (or sim them); the computer sims everyone else's as the weeks go by, and the standings use the league's tiebreakers. Then the playoffs, seeded by how it finished. Saved ${S.uid ? 'on your account' : 'in this browser (sign in to keep it on your account)'}.`;
+  CARDS.set(key, card);
+  return card;
+}
+
+/** The front end's view of the page. */
+const frontApi = {
+  seasons: () => [...new Set(S.teams.map((t) => t.seasonId))].map((id) => ({ id, label: seasonLabel(id), summer: formatForSeason(id) === 'summer' })),
+  teams: (seasonId) => S.teams.filter((t) => t.seasonId === seasonId).map((t) => t.key),
+  card: teamCard,
+  pitchers: (key) => {
+    const ps = S.pool.buildTeam(entryOf(key));
+    const era = (l) => (l?.ip > 0 ? ` \u00B7 ${((l.ra * 7) / l.ip).toFixed(2)} ERA` : '');
+    const sorted = [...ps].sort((a, b) => (b.line?.ip > 0) - (a.line?.ip > 0) || b.ratings.pitch - a.ratings.pitch || a.name.localeCompare(b.name));
+    return [{ id: '', label: 'BEST AVAILABLE', sub: 'The computer picks' },
+      ...sorted.map((p) => ({ id: p.id, label: `${p.number ? `#${p.number} ` : ''}${String(p.name).toUpperCase()}`, sub: `PIT ${p.ratings.pitch}${era(p.line)}` }))];
+  },
+  resume: () => {
+    const out = [];
+    const sea = S.arcade.season;
+    if (sea && !sea.closed) {
+      const r = myRecord(sea);
+      out.push({ label: `CONTINUE SEASON: ${teamName(sea.team).toUpperCase()}`, sub: `${seasonLabel(sea.seasonId)} \u00B7 ${r.w}-${r.l}${r.t ? `-${r.t}` : ''}${sea.done ? ' \u00B7 season over' : ''}`, act: () => { S.front.close(); stopGame(); renderSeasonHub(); } });
     }
-    if (tour && you) {
-      const n = S.teams.filter((t) => t.seasonId === you.seasonId).length;
-      const summer = formatForSeason(you.seasonId) === 'summer';
-      $('arTourNote').textContent = `${seasonLabel(you.seasonId)} playoffs, ${n} teams: ${summer ? 'every round best of 3' : n === 11 ? 'the league\'s double elimination' : 'single elimination'}, seeded by the real standings. You play your games; the computer sims the rest. Saved ${S.uid ? 'on your account' : 'in this browser (sign in to keep it on your account)'}.`;
+    const run = S.arcade.run;
+    if (run && !run.closed) {
+      out.push({ label: `CONTINUE TOURNAMENT: ${teamName(run.team).toUpperCase()}`, sub: `Seed #${seedOf(run, run.team)} \u00B7 ${runStatus(run).line}`, act: () => { S.front.close(); stopGame(); renderHub(); } });
     }
-    $('arGo').textContent = tour ? (going ? 'Start a new tournament' : 'Start the tournament')
-      : season ? (seaGoing ? 'Start a new season' : 'Start the season') : 'Play ball';
-  };
-  $('arYou').addEventListener('change', () => { note(); kind(); pitchers('arPitch', $('arYou').value, ''); });
-  $('arOpp').addEventListener('change', () => { note(); pitchers('arOppPitch', $('arOpp').value, ''); });
-  $('arKind').addEventListener('change', kind);
-  $('arResume')?.addEventListener('click', () => renderHub());
-  $('arResumeSeason')?.addEventListener('click', () => renderSeasonHub());
-  note();
-  kind();
-  $('arGo').addEventListener('click', async () => {
+    return out;
+  },
+  options: readOptions,
+  saveOptions: (o) => { try { localStorage.setItem(OPTS, JSON.stringify(o)); } catch { /* private mode */ } },
+  help: () => helpHtml(),
+  toggleSound: () => { S.sfx.toggle(); updateSoundBtn(); },
+  soundOn: () => S.sfx.on,
+  start: async (kind, f) => {
     S.sfx.unlock();
+    const o = readOptions();
     S.setup = {
-      kind: $('arKind').value,
-      you: $('arYou').value,
-      opp: $('arOpp').value,
-      pitch: $('arPitch').value,
-      oppPitch: $('arOppPitch').value,
-      side: Number($('arSide').value),
-      innings: Number($('arInnings').value),
-      difficulty: $('arDiff').value,
-      weather: $('arWeather').value,
-      zoom: $('arZoom').value,
-      mode: $('arMode').value,
-      assist: $('arAssist').checked
+      kind: kind === 'watch' ? 'exhibition' : kind, you: f.you, opp: f.opp || f.you, pitch: f.pitch || '', oppPitch: f.oppPitch || '',
+      side: f.side || 0, mode: kind === 'watch' ? 'watch' : 'play', ...o
     };
-    if (S.setup.kind === 'tournament') await startTournament();
-    else if (S.setup.kind === 'season') await startSeason();
+    let ok = true;
+    if (kind === 'season') ok = await startSeason();
+    else if (kind === 'tournament') ok = await startTournament();
     else startGame();
-  });
+    if (ok === false) S.front.open();   // said no to starting over: back to the title
+  }
+};
+
+/** Stop the game loop (going to a hub page). */
+function stopGame() {
+  cancelAnimationFrame(S.raf);
+  S.game = null;
+  S.attract = false;
+  S.pad.enabled = false;
+  document.body.classList.remove('ar-playing');
+  $('arGame').classList.remove('is-front');
 }
 
 const HELP = 'acesArcade.help';
@@ -255,6 +236,13 @@ function helpOpen() { try { return localStorage.getItem(HELP) !== 'closed'; } ca
 function controlsCard({ open = false } = {}) {
   return `<details class="aces-card ar-card ar-help"${open ? ' open' : ''}>
     <summary><strong>How to play</strong></summary>
+    ${helpHtml()}
+  </details>`;
+}
+
+/** How to play (the card under the game and the front end's HOW TO PLAY screen). */
+function helpHtml() {
+  return `
     <table class="ar-keys">
       <thead><tr><th></th><th>Keyboard</th><th>Phone</th></tr></thead>
       <tbody>
@@ -280,8 +268,7 @@ function controlsCard({ open = false } = {}) {
     <p>Over the right-field fence is a home run. Through the gap in the right-center fence is an automatic triple. Past the next diamond's dugout down the left-field line is a ground-rule double.</p>
     <h3 class="ar-h3">Field of Dreams (summer teams, ten a side)</h3>
     <p>Four outfielders. Over any fence is a home run. Through the hole in the center-field fence is a ground-rule triple. Through the open right-field corner, or rolling into the tree branch in right-center, is a ground-rule double.</p>
-    <p>Your team's season picks the field. Seven-inning games use the mercy rule: 15 after four, 12 after five.</p>
-  </details>`;
+    <p>Your team's season picks the field. Seven-inning games use the mercy rule: 15 after four, 12 after five.</p>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -363,7 +350,10 @@ function startGame() {
 }
 
 /** Start a game on the screen (an exhibition or a tournament game). */
-function launch({ away, home, human, innings, difficulty, assist, weather, zoom, park, noTies = false }) {
+function launch({ away, home, human, innings, difficulty, assist, weather, zoom, park, noTies = false, attract = false }) {
+  S.attract = attract;
+  if (!attract) S.front?.close();
+  $('arGame').classList.toggle('is-front', attract);
   const conditions = weather === 'random' ? randomConditions() : 'perfect';
   S.game = createGame({ away, home, human, innings, difficulty, assist, conditions, park, noTies });
   S.hud = '';
@@ -383,7 +373,7 @@ function launch({ away, home, human, innings, difficulty, assist, weather, zoom,
   S.pad.clear();
   S.pad.enabled = true;
   document.body.classList.add('ar-playing');
-  $('arGame').scrollIntoView({ block: 'start', behavior: 'smooth' });
+  if (!attract) $('arGame').scrollIntoView({ block: 'start', behavior: 'smooth' });
   S.last = performance.now();
   S.acc = 0;
   cancelAnimationFrame(S.raf);
@@ -398,11 +388,14 @@ function loop(now) {
   const frame = Math.min(0.1, (now - S.last) / 1000);
   S.last = now;
   const inp = S.pad.read();
-  if (S.menu.isOpen) S.menu.input(inp);
-  else if (inp.pressed.start) togglePause();
+  const menus = S.front.isOpen || S.attract;   // the front end's presses never reach a game
+  if (S.front.isOpen) S.front.input(inp);
+  else if (S.menu.isOpen) S.menu.input(inp);
+  else if (inp.pressed.start && !S.attract) togglePause();
   if (inp.pressed.a || inp.pressed.b) S.sfx.unlock();
+  if (S.game !== g) return;   // the front end just started a game (it has its own loop)
   // A press waits for the next game step (on a fast screen a frame can go by without one).
-  for (const [k, v] of Object.entries(inp.pressed)) if (v) S.pending[k] = true;
+  if (!menus) for (const [k, v] of Object.entries(inp.pressed)) if (v) S.pending[k] = true;
   if (!g.paused && !S.menu.isOpen) {
     S.acc += frame;
     while (S.acc >= DT) {
@@ -411,6 +404,11 @@ function loop(now) {
       S.acc -= DT;
     }
     for (const e of takeEvents(g)) {
+      // The demo behind the menus plays quietly, and starts over when it ends.
+      if (S.attract) {
+        if (e.type === 'final') setTimeout(() => { if (S.attract && S.game === g) startAttract(); }, 2500);
+        continue;
+      }
       const s = soundFor(e);
       if (s) S.sfx.play(s);
       if (e.type === 'final') setTimeout(() => finish(), 1600);
@@ -423,7 +421,7 @@ function loop(now) {
 /** Pause: open the menu (subs, pitching changes, the lineup card). Again: close it. */
 function togglePause() {
   const g = S.game;
-  if (!g || g.over) return;
+  if (!g || g.over || S.attract) return;
   if (S.menu.isOpen) { S.menu.close(); return; }
   g.paused = true;
   S.menu.open(g);
@@ -455,6 +453,7 @@ function avgOf(p) {
 }
 
 function hint(g) {
+  if (S.attract) return 'Arrows (or the pad) to move, A to pick, B to go back. The computer plays a demo game behind the menus.';
   if (g.view === 'intro') return g.human === null ? 'Watching the computer play itself.' : 'Press A to play ball. Pause (Start) any time between pitches for subs and pitching changes.';
   if (g.human === null) return 'Watching the computer play itself.';
   if (g.view === 'field' && g.play) {
@@ -549,8 +548,8 @@ async function startTournament() {
   const you = entryOf(st.you);
   if (!you) return;
   const old = S.arcade.run;
-  if (old && !old.closed && !(await confirmModal('Start over? The tournament in progress will be dropped.', { confirmLabel: 'Start a new one' }))) return;
-  $('arGo').disabled = true;
+  if (old && !old.closed && !(await confirmModal('Start over? The tournament in progress will be dropped.', { confirmLabel: 'Start a new one' }))) return false;
+  stopGame();
   const { rows, source } = await tournamentStandings(you.seasonId);
   const run = newRun({
     seasonId: you.seasonId, format: formatForSeason(you.seasonId), team: you.key, standings: rows, seedSource: source,
@@ -711,6 +710,7 @@ function bracketHtml(run) {
 function renderHub({ retry = true } = {}) {
   const run = S.arcade.run;
   if (!run) { renderSetup(); return; }
+  if (S.game) stopGame();
   show('arHub');
   const st = runStatus(run);
   const nx = myNextGame(run);
@@ -762,7 +762,7 @@ function renderHub({ retry = true } = {}) {
   $('arHubRest')?.addEventListener('click', simTheRest);
   $('arHubSetup').addEventListener('click', () => renderSetup());
   $('arHubDrop')?.addEventListener('click', abandon);
-  $('arHubNew')?.addEventListener('click', () => { S.setup = { ...(S.setup || {}), kind: 'tournament' }; renderSetup(); });
+  $('arHubNew')?.addEventListener('click', () => renderSetup({ kind: 'tournament' }));
   // The 8-bit logos load on first use: draw once more when they're in (keeping the pitcher choice).
   if (retry) {
     setTimeout(() => {
@@ -815,8 +815,8 @@ async function startSeason() {
   const you = entryOf(st.you);
   if (!you) return;
   const old = S.arcade.season;
-  if (old && !old.closed && !(await confirmModal('Start over? The season in progress will be dropped.', { confirmLabel: 'Start a new one' }))) return;
-  $('arGo').disabled = true;
+  if (old && !old.closed && !(await confirmModal('Start over? The season in progress will be dropped.', { confirmLabel: 'Start a new one' }))) return false;
+  stopGame();
   const { schedule, source, real } = await seasonSchedule(you.seasonId, you.key);
   const sea = newSeason({
     seasonId: you.seasonId, format: formatForSeason(you.seasonId), team: you.key, schedule, source, real,
@@ -910,6 +910,7 @@ async function dropSeason() {
 function renderSeasonHub({ retry = true } = {}) {
   const sea = S.arcade.season;
   if (!sea) { renderSetup(); return; }
+  if (S.game) stopGame();
   show('arSeasonHub');
   const logo = (key) => {
     const src = logo8(`logos/${entryOf(key)?.team}.png`);
@@ -1000,7 +1001,7 @@ function renderSeasonHub({ retry = true } = {}) {
 
 function finish() {
   const g = S.game;
-  if (!g || $('arGame').hidden) return;
+  if (!g || $('arGame').hidden || S.attract) return;
   cancelAnimationFrame(S.raf);
   S.pad.enabled = false;
   document.body.classList.remove('ar-playing');
@@ -1084,6 +1085,7 @@ S.uid = user && !impersonating ? user.uid : '';
 S.pad = new Pad({ dpad: $('arDpad'), a: $('arA'), b: $('arB'), start: $('arStart') });
 S.pad.enabled = false;
 S.menu = new ManageMenu($('arMenu'), { onClose: menuClosed, onQuit: quit });
+S.front = new FrontEnd($('arFront'), frontApi);
 $('arPause').addEventListener('click', togglePause);
 $('arQuit').addEventListener('click', quit);
 $('arSound').addEventListener('click', () => { S.sfx.toggle(); updateSoundBtn(); });
@@ -1108,8 +1110,8 @@ S.teams = (S.pool?.teams || []).filter((t) => rostered.includes(t.seasonId) && t
   .sort((a, b) => (a.seasonId === S.pool.seasonId ? -1 : 0) - (b.seasonId === S.pool.seasonId ? -1 : 0)
     || rostered.indexOf(a.seasonId) - rostered.indexOf(b.seasonId) || a.team.localeCompare(b.team));
 if (S.teams.length < 1) {
-  $('arSetup').innerHTML = '<div class="aces-card"><p class="aces-empty">The arcade needs this season\'s rosters. Check back once they\'re set.</p></div>';
-  show('arSetup');
+  $('arEmpty').innerHTML = '<div class="aces-card"><p class="aces-empty">The arcade needs this season\'s rosters. Check back once they\'re set.</p></div>';
+  show('arEmpty');
 } else {
   const seasons = [...new Set(S.teams.map((t) => t.seasonId))].map(seasonLabel);
   $('arSeason').textContent = `${seasons.join(' and ')} rosters, rated from their real stats`;
