@@ -184,6 +184,10 @@ export function mountIq({ root, mode, user = null, store = null }) {
       L.done = true;
       L.total = remote.score;
       saveLocal(M.store, L);
+    } else if (L.done && !remote && store && user) {
+      // Finished here but the save didn't land (signed out, offline, rules not live yet): save it now.
+      S.saving = saveRemote({ ...L, total: L.results.reduce((a, r) => a + r.pts, 0) });
+      await S.saving;
     }
     const n = L.results.length;
     const total = L.results.reduce((a, r) => a + r.pts, 0);
