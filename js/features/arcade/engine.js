@@ -156,8 +156,9 @@ function pitAdd(g, k, n = 1) {
  * @param {boolean} [o.assist=true] fielders run to the ball and runners take sure extra bases on their own
  * @param {string} [o.conditions='perfect']
  * @param {number} [o.seed]
+ * @param {boolean} [o.noTies=false] play extra innings until someone wins (tournament games)
  */
-export function createGame({ away, home, human = 0, innings = 7, difficulty = 'pro', assist = true, conditions = 'perfect', park = 'senior', seed } = {}) {
+export function createGame({ away, home, human = 0, innings = 7, difficulty = 'pro', assist = true, conditions = 'perfect', park = 'senior', seed, noTies = false } = {}) {
   const g = {
     v: 1,
     rng: mulberry(seed ?? Math.floor(Math.random() * 2 ** 31)),
@@ -188,7 +189,8 @@ export function createGame({ away, home, human = 0, innings = 7, difficulty = 'p
     winner: null,
     paused: false
   };
-  g.maxInnings = g.innings + 3;
+  // Exhibitions can end in a tie after three extra innings; playoff games play on until someone wins.
+  g.maxInnings = noTies ? 99 : g.innings + 3;
   startPA(g);
   // The matchup card first (A to play ball).
   g.view = 'intro';
