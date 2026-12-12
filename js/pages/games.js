@@ -57,7 +57,18 @@ const DAILY = [
     text: 'Name everyone in the category before the clock runs out.',
     facts: ['Bonus for 100%'],
     col: 'acesRosterRecallGames', sub: 'dailyGames', id: String, done: (v) => v.phase === 'finished',
-    board: ['perfectGames', 'Perfect games'] }
+    board: ['perfectGames', 'Perfect games'] },
+  // Softball IQ: five live plays a day, scored out of 1,000 (js/features/iq/).
+  { key: 'iqRun', href: 'iq-baserunning.html', title: 'Base Running IQ', icon: 'zap',
+    text: 'Five live plays: go, hold or tag up? Read the ball and run the bases.',
+    facts: ['Scored out of 1,000', 'Fall and summer fields'],
+    col: 'acesIqRunGames', sub: 'dailyGames', id: String, done: (v) => v.complete === true,
+    board: ['bestScore', 'Best day'] },
+  { key: 'iqDef', href: 'iq-defense.html', title: 'Defense IQ', icon: 'shield',
+    text: "Five live plays: where's the throw? The lead runner, the sure out, or the cutoff.",
+    facts: ['Scored out of 1,000', 'Fall and summer fields'],
+    col: 'acesIqDefGames', sub: 'dailyGames', id: String, done: (v) => v.complete === true,
+    board: ['bestScore', 'Best day'] }
 ];
 
 // Weekly and season games. page: the nav-config page ID that switches it on or off.
